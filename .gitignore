@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Tauri / Rust build
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Build output
+dist/
+build/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Env / secrets
+.env
+.env.local
+*.local
+
+# Logs
+*.log

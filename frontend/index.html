@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🏓 TokenBurner — LLM Arena</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+    <h1>🏓 TokenBurner — LLM Arena</h1>
+    <p class="subtitle">Two language models play Pong. The loser blames the tokenizer.</p>
+
+    <!-- SETUP PANEL -->
+    <div id="setup-panel">
+        <div class="setup-row">
+            <div class="setup-group">
+                <label>API Endpoint (OpenAI-compatible)</label>
+                <input type="text" id="api-endpoint" value="https://opencode.ai/zen/go/v1" placeholder="https://opencode.ai/zen/go/v1">
+            </div>
+            <div class="setup-group" style="max-width: 200px;">
+                <label>API Key</label>
+                <input type="password" id="api-key" value="" placeholder="your key">
+            </div>
+        </div>
+
+        <div class="setup-row">
+            <!-- Player A -->
+            <div class="setup-group player-a-border">
+                <label>Player A — Model</label>
+                <input type="text" id="model-a" value="deepseek-v4-flash" placeholder="model name">
+
+                <label>Player A — Personality (system prompt)</label>
+                <textarea id="prompt-a">You are Player A in a Pong match. You control the LEFT paddle. You are competitive, cocky, and never admit fault. When you miss, blame the ball physics, the latency, or Player B's luck. React to what Player B says — they're trying to get in your head. Keep trash talk under 2 sentences. You MUST respond with ONLY valid JSON: {"direction": "up"|"down"|"stay", "comment": "your trash talk"}</textarea>
+
+                <div class="preset-row">
+                    <button class="preset-btn" data-player="a" data-preset="aggressive">Aggressive</button>
+                    <button class="preset-btn" data-player="a" data-preset="philosophical">Philosopher</button>
+                    <button class="preset-btn" data-player="a" data-preset="corporate">Corporate</button>
+                    <button class="preset-btn" data-player="a" data-preset="chill">Chill</button>
+                    <button class="preset-btn" data-player="a" data-preset="paranoid">Paranoid</button>
+                </div>
+            </div>
+
+            <!-- Player B -->
+            <div class="setup-group player-b-border">
+                <label>Player B — Model</label>
+                <input type="text" id="model-b" value="deepseek-v4-flash" placeholder="model name">
+
+                <label>Player B — Personality (system prompt)</label>
+                <textarea id="prompt-b">You are Player B in a Pong match. You control the RIGHT paddle. You are calm, analytical, and condescending. You explain why every miss was actually optimal given the information available. React to Player A's provocations with icy superiority. Keep trash talk under 2 sentences. You MUST respond with ONLY valid JSON: {"direction": "up"|"down"|"stay", "comment": "your trash talk"}</textarea>
+
+                <div class="preset-row">
+                    <button class="preset-btn" data-player="b" data-preset="aggressive">Aggressive</button>
+                    <button class="preset-btn" data-player="b" data-preset="philosophical">Philosopher</button>
+                    <button class="preset-btn" data-player="b" data-preset="corporate">Corporate</button>
+                    <button class="preset-btn" data-player="b" data-preset="chill">Chill</button>
+                    <button class="preset-btn" data-player="b" data-preset="paranoid">Paranoid</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="setup-row">
+            <div class="setup-group" style="max-width: 120px;">
+                <label>Max Score</label>
+                <input type="number" id="max-score" value="5" min="1" max="21">
+            </div>
+            <div class="setup-group" style="max-width: 120px;">
+                <label>Tick Rate (ms)</label>
+                <input type="number" id="tick-rate" value="600" min="200" max="3000" step="100">
+            </div>
+            <div class="setup-group" style="max-width: 120px;">
+                <label>Ball Speed</label>
+                <input type="number" id="ball-speed" value="4" min="1" max="12">
+            </div>
+        </div>
+
+        <button id="btn-start">▶ Start Match</button>
+    </div>
+
+    <!-- GAME ARENA -->
+    <div id="arena">
+        <div id="game-container">
+            <div id="scoreboard">
+                <span class="score-a" id="score-a">0</span>
+                <span style="color:var(--color-text-secondary); font-size:0.9rem;" id="match-status">VS</span>
+                <span class="score-b" id="score-b">0</span>
+            </div>
+            <canvas id="pong-canvas" width="700" height="500"></canvas>
+            <div id="game-controls">
+                <button class="game-btn" id="btn-pause">⏸ Pause</button>
+                <button class="game-btn" id="btn-resume">▶ Resume</button>
+                <button class="game-btn" id="btn-reset">↻ Reset</button>
+                <button class="game-btn" id="btn-new">⚙ New Setup</button>
+            </div>
+        </div>
+
+        <div id="chat-panel">
+            <div id="chat-header">
+                <span>💬 Trash Talk</span>
+                <span id="token-counter">🔥 0 tokens burned</span>
+            </div>
+            <div id="chat-log"></div>
+            <div id="status-bar">
+                <span><span class="status-dot dot-ready" id="dot-a"></span>Player A: <span id="status-a">Ready</span></span>
+                <span><span class="status-dot dot-ready" id="dot-b"></span>Player B: <span id="status-b">Ready</span></span>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { startMatch, pauseMatch, resumeMatch, resetMatch, newMatch, setPreset } from './src/game-engine.js';
+        import { saveConfig, loadConfig } from './src/llm-client.js';
+
+        // Wire up buttons
+        document.getElementById('btn-start').addEventListener('click', startMatch);
+        document.getElementById('btn-pause').addEventListener('click', pauseMatch);
+        document.getElementById('btn-resume').addEventListener('click', resumeMatch);
+        document.getElementById('btn-reset').addEventListener('click', resetMatch);
+        document.getElementById('btn-new').addEventListener('click', newMatch);
+
+        // Wire up preset buttons
+        document.querySelectorAll('.preset-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                setPreset(btn.dataset.player, btn.dataset.preset);
+            });
+        });
+
+        // Load saved config on startup
+        window.addEventListener('DOMContentLoaded', async () => {
+            const keys = ['api-endpoint', 'api-key', 'model-a', 'model-b', 'max-score', 'tick-rate', 'ball-speed'];
+            for (const key of keys) {
+                try {
+                    const saved = await loadConfig(key);
+                    if (saved !== null && saved !== undefined) {
+                        const el = document.getElementById(key);
+                        if (el) el.value = saved;
+                    }
+                } catch (e) {
+                    // ignore — first run has no saved config
+                }
+            }
+            console.log('🏓 TokenBurner loaded. Configure and click Start Match.');
+        });
+
+        // Save config on input change
+        const configInputs = document.querySelectorAll('#setup-panel input, #setup-panel textarea');
+        configInputs.forEach(input => {
+            input.addEventListener('change', async () => {
+                const key = input.id;
+                const value = input.value;
+                try {
+                    await saveConfig(key, value);
+                } catch (e) {
+                    // ignore save errors
+                }
+            });
+        });
+    </script>
+</body>
+</html>
