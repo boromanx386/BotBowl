@@ -5,6 +5,23 @@
 /** Chat message history for each player — last 3 comments, used as context */
 const commentHistory = { a: [], b: [] };
 
+/** Current model names for each player, set by setPlayerModels */
+const currentModels = { a: '', b: '' };
+
+/**
+ * Updates the displayed model names for both players.
+ * @param {string} modelA
+ * @param {string} modelB
+ */
+export function setPlayerModels(modelA, modelB) {
+    currentModels.a = modelA || '';
+    currentModels.b = modelB || '';
+    const elA = document.getElementById('player-model-a');
+    const elB = document.getElementById('player-model-b');
+    if (elA) elA.textContent = currentModels.a;
+    if (elB) elB.textContent = currentModels.b;
+}
+
 /**
  * Gets the recent comments from a player for use as opponent context.
  * @param {string} player - 'a' or 'b'
@@ -59,8 +76,10 @@ export function addChatMessage(type, message, move) {
 
     let html = '';
     if (type === 'a' || type === 'b') {
+        const modelName = currentModels[type];
         const label = type === 'a' ? 'PLAYER A' : 'PLAYER B';
-        html += `<div class="chat-player-label">${label}</div>`;
+        const labelText = modelName ? `${label} (${modelName})` : label;
+        html += `<div class="chat-player-label">${escapeHtml(labelText)}</div>`;
         html += `<div>${escapeHtml(message)}</div>`;
         if (move) html += `<div class="chat-move">→ ${move.toUpperCase()}</div>`;
     } else {

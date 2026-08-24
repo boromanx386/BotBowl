@@ -356,3 +356,91 @@ h1 {
 
 .ttt-gameover .ttt-cell { opacity: 0.6; }
 .ttt-gameover .ttt-winner { opacity: 1; }
+
+/* ===================================================================
+   PLAYER MODEL LABELS
+   =================================================================== */
+.player-model {
+    font-size: 0.65rem;
+    color: var(--color-text-secondary);
+    font-weight: normal;
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ===================================================================
+   MATCH HISTORY PANEL
+   =================================================================== */
+#history-panel {
+    background: var(--color-bg-secondary);
+    border: 1px solid var(--color-border);
+    border-radius: var(--border-radius);
+    width: 100%;
+    max-width: 1100px;
+    margin-top: var(--spacing-md);
+}
+
+#history-header {
+    padding: var(--spacing-sm) var(--spacing-md);
+    border-bottom: 1px solid var(--color-border);
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--color-text-secondary);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    cursor: pointer;
+    user-select: none;
+}
+
+#history-header:hover { color: var(--color-text-primary); }
+
+#btn-clear-history {
+    background: var(--color-bg-tertiary);
+    color: var(--color-text-secondary);
+    border: 1px solid var(--color-border);
+    border-radius: 4px;
+    padding: 4px 10px;
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    cursor: pointer;
+    transition: all var(--transition-speed);
+}
+
+#btn-clear-history:hover {
+    color: #ff6666;
+    border-color: #ff3232;
+}
+
+#history-body {
+    padding: var(--spacing-sm);
+    overflow-x: auto;
+}
+
+#history-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.75rem;
+}
+
+#history-table th,
+#history-table td {
+    text-align: left;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--color-border);
+    color: var(--color-text-primary);
+}
+
+#history-table th {
+    color: var(--color-text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    font-size: 0.65rem;
+}
+
+#history-table tr:hover td {
+    background: var(--color-bg-tertiary);
+}

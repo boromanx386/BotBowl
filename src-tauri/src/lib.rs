@@ -11,6 +11,8 @@ pub fn run() {
             llm::llm_chat,
             config::save_config,
             config::load_config,
+            config::save_match,
+            config::load_matches,
         ])
         .setup(|app| {
             // Ensure the store file exists

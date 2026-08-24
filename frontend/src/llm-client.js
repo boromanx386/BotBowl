@@ -55,6 +55,29 @@ export async function loadConfig(key) {
 }
 
 /**
+ * Saves a completed match record to the local Tauri store.
+ * @param {Object} matchData - { game, modelA, modelB, scoreA, scoreB, winner, tokensBurned, timestamp, ... }
+ */
+export async function saveMatchHistory(matchData) {
+    const invoke = getInvoke();
+    return await invoke('save_match', { matchData: JSON.stringify(matchData) });
+}
+
+/**
+ * Loads all saved match records from the local Tauri store.
+ * @returns {Promise<Array>}
+ */
+export async function loadMatchHistory() {
+    const invoke = getInvoke();
+    const result = await invoke('load_matches');
+    const arr = typeof result === 'string' ? JSON.parse(result) : result;
+    // Each element is a JSON string — parse it into an object
+    return Array.isArray(arr)
+        ? arr.map(item => (typeof item === 'string' ? JSON.parse(item) : item))
+        : [];
+}
+
+/**
  * Parses an LLM response string to extract direction and comment.
  * LLMs are unreliable at JSON, so we try multiple strategies.
  *

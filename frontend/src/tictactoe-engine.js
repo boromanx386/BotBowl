@@ -10,8 +10,8 @@
 //
 // Multiple games can be played (best-of series).
 
-import { llmChat, parseTTTResponse } from './llm-client.js';
-import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory } from './chat.js';
+import { llmChat, parseTTTResponse, saveMatchHistory } from './llm-client.js';
+import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels } from './chat.js';
 
 // --- State ---
 let config = {};
@@ -20,7 +20,8 @@ let isRunning = false;
 let isPaused = false;
 let totalTokensBurned = 0;
 let llmStatus = { a: 'ready', b: 'ready' };
-let currentTurn = 'a';   // 'a' = X (goes first), 'b' = O
+let currentTurn = 'a';   // whose turn is it now
+let firstPlayer = 'a';   // who goes first — alternates each game for fairness (A is always X, B is always O)
 let matchOver = false;
 let seriesScores = { a: 0, b: 0, draws: 0 };
 let gameNumber = 1;
@@ -93,8 +94,8 @@ function checkWinner() {
 function buildBoardPrompt(player, opponentComments) {
     const mySymbol = player === 'a' ? 'X' : 'O';
     const oppSymbol = player === 'a' ? 'O' : 'X';
-    const myLabel = 'A';
-    const oppLabel = 'B';
+    const myLabel = player === 'a' ? 'A' : 'B';
+    const oppLabel = player === 'a' ? 'B' : 'A';
 
     // Format board visually
     const cells = board.map(c => c || '_');
@@ -141,8 +142,13 @@ function buildBoardPrompt(player, opponentComments) {
         opponentContext = `\n\nYOUR OPPONENT (${oppLabel}) JUST SAID: "${recentTalk}"\nReact to their trash talk if you want.`;
     }
 
-    return `CURRENT TIC-TAC-TOE GAME — Game ${gameNumber} (Series: ${myLabel} ${seriesScores.a} - ${seriesScores.b} ${oppLabel}, Draws: ${seriesScores.draws})
+    const myScore = player === 'a' ? seriesScores.a : seriesScores.b;
+    const oppScore = player === 'a' ? seriesScores.b : seriesScores.a;
+    const goFirst = player === firstPlayer;
+
+    return `CURRENT TIC-TAC-TOE GAME — Game ${gameNumber} (Series: ${myLabel} ${myScore} - ${oppScore} ${oppLabel}, Draws: ${seriesScores.draws})
 - You are Player ${myLabel} playing as ${mySymbol}
+- You ${goFirst ? 'GO FIRST this game' : 'go second this game'}
 - Board positions:
   0 | 1 | 2
   ---------
@@ -284,6 +290,7 @@ async function playTurn() {
                 matchOver = true;
                 document.getElementById('ttt-match-status').textContent = `🏆 ${seriesWinner} WINS!`;
                 addChatMessage('system', `🏆🏆 SERIES OVER — Player ${seriesWinner} wins ${seriesScores.a}-${seriesScores.b} (draws: ${seriesScores.draws})! Tokens burned: ~${totalTokensBurned}`);
+                saveMatchHistory({ game: 'tictactoe', modelA: config.modelA, modelB: config.modelB, scoreA: seriesScores.a, scoreB: seriesScores.b, draws: seriesScores.draws, winner: seriesWinner, tokensBurned: totalTokensBurned, timestamp: Date.now() }).then(() => { if (typeof window.renderMatchHistory === 'function') window.renderMatchHistory(); });
                 stopGame();
                 turnInProgress = false;
                 return;
@@ -294,9 +301,11 @@ async function playTurn() {
             setTimeout(() => {
                 if (!isRunning) return;
                 board = Array(9).fill(null);
-                currentTurn = 'a'; // X always starts
+                firstPlayer = firstPlayer === 'a' ? 'b' : 'a'; // alternate who goes first
+                currentTurn = firstPlayer;
                 renderBoard();
-                addChatMessage('system', `🎮 Game ${gameNumber} begins! Series: A ${seriesScores.a} - ${seriesScores.b} B`);
+                const firstName = firstPlayer === 'a' ? 'A' : 'B';
+                addChatMessage('system', `🎮 Game ${gameNumber} begins! Player ${firstName} goes first. Series: A ${seriesScores.a} - ${seriesScores.b} B`);
                 playTurn();
             }, 2000);
             turnInProgress = false;
@@ -314,9 +323,11 @@ async function playTurn() {
                 if (seriesWinner === 'TIE') {
                     document.getElementById('ttt-match-status').textContent = `🤝 TIED!`;
                     addChatMessage('system', `🤝 SERIES TIED — ${seriesScores.a}-${seriesScores.b} with ${seriesScores.draws} draws. Tokens burned: ~${totalTokensBurned}`);
+                    saveMatchHistory({ game: 'tictactoe', modelA: config.modelA, modelB: config.modelB, scoreA: seriesScores.a, scoreB: seriesScores.b, draws: seriesScores.draws, winner: 'TIE', tokensBurned: totalTokensBurned, timestamp: Date.now() }).then(() => { if (typeof window.renderMatchHistory === 'function') window.renderMatchHistory(); });
                 } else {
                     document.getElementById('ttt-match-status').textContent = `🏆 ${seriesWinner} WINS!`;
                     addChatMessage('system', `🏆🏆 SERIES OVER — Player ${seriesWinner} wins ${seriesScores.a}-${seriesScores.b} (draws: ${seriesScores.draws}). Tokens burned: ~${totalTokensBurned}`);
+                    saveMatchHistory({ game: 'tictactoe', modelA: config.modelA, modelB: config.modelB, scoreA: seriesScores.a, scoreB: seriesScores.b, draws: seriesScores.draws, winner: seriesWinner, tokensBurned: totalTokensBurned, timestamp: Date.now() }).then(() => { if (typeof window.renderMatchHistory === 'function') window.renderMatchHistory(); });
                 }
                 stopGame();
                 turnInProgress = false;
@@ -327,9 +338,11 @@ async function playTurn() {
             setTimeout(() => {
                 if (!isRunning) return;
                 board = Array(9).fill(null);
-                currentTurn = 'a';
+                firstPlayer = firstPlayer === 'a' ? 'b' : 'a'; // alternate who goes first
+                currentTurn = firstPlayer;
                 renderBoard();
-                addChatMessage('system', `🎮 Game ${gameNumber} begins! Series: A ${seriesScores.a} - ${seriesScores.b} B`);
+                const firstName = firstPlayer === 'a' ? 'A' : 'B';
+                addChatMessage('system', `🎮 Game ${gameNumber} begins! Player ${firstName} goes first. Series: A ${seriesScores.a} - ${seriesScores.b} B`);
                 playTurn();
             }, 2000);
             turnInProgress = false;
@@ -392,12 +405,14 @@ export function startMatch() {
     board = Array(9).fill(null);
     totalTokensBurned = 0;
     llmStatus = { a: 'ready', b: 'ready' };
-    currentTurn = 'a';
+    firstPlayer = 'a';
+    currentTurn = firstPlayer;
     matchOver = false;
     seriesScores = { a: 0, b: 0, draws: 0 };
     gameNumber = 1;
     resetErrorCount();
     clearHistory();
+    setPlayerModels(config.modelA, config.modelB);
 
     document.getElementById('setup-panel').style.display = 'none';
     document.getElementById('arena').style.display = 'flex';
@@ -430,7 +445,8 @@ export function resumeMatch() {
 
 export function resetMatch() {
     board = Array(9).fill(null);
-    currentTurn = 'a';
+    firstPlayer = 'a';
+    currentTurn = firstPlayer;
     matchOver = false;
     seriesScores = { a: 0, b: 0, draws: 0 };
     gameNumber = 1;

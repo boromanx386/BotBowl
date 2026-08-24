@@ -104,8 +104,10 @@
         <div id="pong-game-container" class="game-container">
             <div id="scoreboard">
                 <span class="score-a" id="score-a">0</span>
+                <span class="player-model" id="player-model-a"></span>
                 <span style="color:var(--color-text-secondary); font-size:0.9rem;" id="match-status">VS</span>
                 <span class="score-b" id="score-b">0</span>
+                <span class="player-model" id="player-model-b"></span>
             </div>
             <canvas id="pong-canvas" width="700" height="500"></canvas>
             <div id="game-controls">
@@ -120,8 +122,10 @@
         <div id="ttt-game-container" class="game-container" style="display:none;">
             <div id="scoreboard">
                 <span class="score-a" id="ttt-score-a">0</span>
+                <span class="player-model" id="player-model-a"></span>
                 <span style="color:var(--color-text-secondary); font-size:0.9rem;" id="ttt-match-status">G1/3</span>
                 <span class="score-b" id="ttt-score-b">0</span>
+                <span class="player-model" id="player-model-b"></span>
             </div>
             <div id="ttt-board">
                 <div class="ttt-cell" id="ttt-cell-0"></div>
@@ -155,10 +159,32 @@
         </div>
     </div>
 
+    <!-- MATCH HISTORY -->
+    <div id="history-panel">
+        <div id="history-header">
+            <span>📜 Match History</span>
+            <button id="btn-clear-history">🗑 Clear History</button>
+        </div>
+        <div id="history-body" style="display:none;">
+            <table id="history-table">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Game</th>
+                        <th>Models</th>
+                        <th>Score</th>
+                        <th>Winner</th>
+                    </tr>
+                </thead>
+                <tbody id="history-tbody"></tbody>
+            </table>
+        </div>
+    </div>
+
     <script type="module">
         import { startMatch as pongStart, pauseMatch as pongPause, resumeMatch as pongResume, resetMatch as pongReset, newMatch as pongNew, setPreset as pongSetPreset } from './src/game-engine.js';
         import { startMatch as tttStart, pauseMatch as tttPause, resumeMatch as tttResume, resetMatch as tttReset, newMatch as tttNew, setPreset as tttSetPreset } from './src/tictactoe-engine.js';
-        import { saveConfig, loadConfig } from './src/llm-client.js';
+        import { saveConfig, loadConfig, loadMatchHistory } from './src/llm-client.js';
 
         // --- Current game state ---
         let currentGame = 'pong';
@@ -166,10 +192,19 @@
 
         // --- Tab switching ---
         document.querySelectorAll('.game-tab').forEach(tab => {
-            tab.addEventListener('click', () => {
+            tab.addEventListener('click', async () => {
+                const prevGame = currentGame;
                 document.querySelectorAll('.game-tab').forEach(t => t.classList.remove('active'));
                 tab.classList.add('active');
                 currentGame = tab.dataset.game;
+
+                // Save current prompts before switching
+                if (prevGame !== currentGame) {
+                    try {
+                        await saveConfig(`${prevGame}-prompt-a`, document.getElementById('prompt-a').value);
+                        await saveConfig(`${prevGame}-prompt-b`, document.getElementById('prompt-b').value);
+                    } catch (e) {}
+                }
 
                 if (currentGame === 'pong') {
                     document.getElementById('pong-options').style.display = 'flex';
@@ -179,6 +214,22 @@
                     document.getElementById('pong-options').style.display = 'none';
                     document.getElementById('ttt-options').style.display = 'flex';
                     currentEngine = { start: tttStart, pause: tttPause, resume: tttResume, reset: tttReset, new: tttNew, setPreset: tttSetPreset };
+                }
+
+                // Load saved prompts for the new game
+                if (prevGame !== currentGame) {
+                    const savedA = await loadConfig(`${currentGame}-prompt-a`).catch(() => null);
+                    const savedB = await loadConfig(`${currentGame}-prompt-b`).catch(() => null);
+                    if (savedA !== null && savedA !== undefined) {
+                        document.getElementById('prompt-a').value = savedA;
+                    } else if (currentGame === 'tictactoe') {
+                        currentEngine.setPreset('a', 'aggressive');
+                    }
+                    if (savedB !== null && savedB !== undefined) {
+                        document.getElementById('prompt-b').value = savedB;
+                    } else if (currentGame === 'tictactoe') {
+                        currentEngine.setPreset('b', 'philosophical');
+                    }
                 }
             });
         });
@@ -204,7 +255,7 @@
         });
 
         // --- Load saved config on startup (with retry for Tauri readiness) ---
-        const CONFIG_KEYS = ['endpoint-a', 'apikey-a', 'endpoint-b', 'apikey-b', 'model-a', 'model-b', 'max-score', 'tick-rate', 'ball-speed', 'ttt-best-of', 'ttt-tick-rate'];
+        const CONFIG_KEYS = ['endpoint-a', 'apikey-a', 'endpoint-b', 'apikey-b', 'model-a', 'model-b', 'max-score', 'tick-rate', 'ball-speed', 'ttt-best-of', 'ttt-tick-rate', 'pong-prompt-a', 'pong-prompt-b', 'ttt-prompt-a', 'ttt-prompt-b'];
 
         async function loadAllConfig() {
             for (const key of CONFIG_KEYS) {
@@ -226,11 +277,44 @@
         // Retry loop — Tauri __TAURI__ may not be ready on first try
         (async () => {
             for (let attempt = 0; attempt < 10; attempt++) {
-                if (await loadAllConfig()) return;
+                if (await loadAllConfig()) {
+                    renderMatchHistory();
+                    return;
+                }
                 await new Promise(r => setTimeout(r, 200));
             }
             console.log('🏓 BotBowl loaded (no saved config or Tauri unavailable).');
         })();
+
+        // --- Match history ---
+        window.renderMatchHistory = async function renderMatchHistory() {
+            const matches = await loadMatchHistory();
+            const tbody = document.getElementById('history-tbody');
+            tbody.innerHTML = '';
+            matches.slice().reverse().forEach(m => {
+                const tr = document.createElement('tr');
+                const date = m.timestamp ? new Date(m.timestamp).toLocaleString() : '';
+                const game = m.game === 'pong' ? '🏓 Pong' : (m.game === 'tictactoe' ? '❌⭕ TTT' : m.game || '');
+                const models = `${m.modelA || '?'} vs ${m.modelB || '?'}`;
+                const score = m.draws != null ? `${m.scoreA}-${m.scoreB} (${m.draws}D)` : `${m.scoreA}-${m.scoreB}`;
+                const winner = m.winner === 'TIE' ? '🤝 TIE' : `🏆 ${m.winner || ''}`;
+                tr.innerHTML = `<td>${date}</td><td>${game}</td><td>${models}</td><td>${score}</td><td>${winner}</td>`;
+                tbody.appendChild(tr);
+            });
+            document.getElementById('history-body').style.display = matches.length ? 'block' : 'none';
+        }
+
+        document.getElementById('history-header').addEventListener('click', (e) => {
+            if (e.target.id === 'btn-clear-history') return;
+            const body = document.getElementById('history-body');
+            body.style.display = body.style.display === 'none' ? 'block' : 'none';
+        });
+
+        document.getElementById('btn-clear-history').addEventListener('click', async (e) => {
+            e.stopPropagation();
+            try { await saveConfig('match-history', '[]'); } catch (err) {}
+            renderMatchHistory();
+        });
 
         // --- Save config on every keystroke (input) + blur (change) ---
         // Also save right before match start to catch any unsaved values.

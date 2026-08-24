@@ -12,8 +12,8 @@
 //
 // This creates a real dialogue — one triggers the other.
 
-import { llmChat, parseLLMResponse } from './llm-client.js';
-import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory } from './chat.js';
+import { llmChat, parseLLMResponse, saveMatchHistory } from './llm-client.js';
+import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels } from './chat.js';
 
 // --- State ---
 let config = {};
@@ -168,6 +168,7 @@ function onPointScored(scorer) {
         gameState.winner = 'A';
         document.getElementById('match-status').textContent = '🏆 A WINS!';
         addChatMessage('system', `🏆 MATCH OVER — Player A wins ${gameState.paddleA.score}-${gameState.paddleB.score}! Total tokens burned: ~${totalTokensBurned}`);
+        saveMatchHistory({ game: 'pong', modelA: config.modelA, modelB: config.modelB, scoreA: gameState.paddleA.score, scoreB: gameState.paddleB.score, winner: 'A', tokensBurned: totalTokensBurned, timestamp: Date.now() }).then(() => { if (typeof window.renderMatchHistory === 'function') window.renderMatchHistory(); });
         stopGame();
         return;
     }
@@ -176,6 +177,7 @@ function onPointScored(scorer) {
         gameState.winner = 'B';
         document.getElementById('match-status').textContent = '🏆 B WINS!';
         addChatMessage('system', `🏆 MATCH OVER — Player B wins ${gameState.paddleB.score}-${gameState.paddleA.score}! Total tokens burned: ~${totalTokensBurned}`);
+        saveMatchHistory({ game: 'pong', modelA: config.modelA, modelB: config.modelB, scoreA: gameState.paddleA.score, scoreB: gameState.paddleB.score, winner: 'B', tokensBurned: totalTokensBurned, timestamp: Date.now() }).then(() => { if (typeof window.renderMatchHistory === 'function') window.renderMatchHistory(); });
         stopGame();
         return;
     }
@@ -480,6 +482,7 @@ export function startMatch() {
     llmStatus = { a: 'ready', b: 'ready' };
     currentTurn = 'a';
     clearHistory();
+    setPlayerModels(config.modelA, config.modelB);
 
     document.getElementById('setup-panel').style.display = 'none';
     document.getElementById('arena').style.display = 'flex';

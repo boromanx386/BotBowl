@@ -26,3 +26,39 @@ pub fn load_config(app: AppHandle<Wry>, key: String) -> Result<Option<String>, S
         .and_then(|v| v.as_str().map(|s| s.to_string()));
     Ok(value)
 }
+
+/// Tauri command: save a match result to the local history (keeps last 50).
+#[tauri::command]
+pub fn save_match(app: AppHandle<Wry>, match_data: String) -> Result<(), String> {
+    let store = get_store(&app)?;
+    let mut history: Vec<String> = store
+        .get("match-history")
+        .and_then(|v| v.as_array().map(|arr| {
+            arr.iter().filter_map(|e| e.as_str().map(|s| s.to_string())).collect()
+        }))
+        .unwrap_or_default();
+
+    history.push(match_data);
+    if history.len() > 50 {
+        history = history.split_off(history.len() - 50);
+    }
+
+    store.set("match-history", serde_json::json!(history));
+    store.save().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Tauri command: load all match history entries.
+/// Returns a JSON array string of match objects.
+#[tauri::command]
+pub fn load_matches(app: AppHandle<Wry>) -> Result<String, String> {
+    let store = get_store(&app)?;
+    let history: Vec<String> = store
+        .get("match-history")
+        .and_then(|v| v.as_array().map(|arr| {
+            arr.iter().filter_map(|e| e.as_str().map(|s| s.to_string())).collect()
+        }))
+        .unwrap_or_default();
+
+    serde_json::to_string(&history).map_err(|e| e.to_string())
+}
