@@ -174,3 +174,68 @@ export function parseTTTResponse(content, board) {
     // No valid move found
     return { move: null, comment: content.substring(0, 100) };
 }
+
+/**
+ * Parses an LLM response for Battleship — extracts a shot coordinate (A1-E5)
+ * and comment. Validates that the coordinate is a valid, not-yet-shot cell.
+ *
+ * @param {string} content - Raw LLM response
+ * @param {Array} tracking - The shooter's tracking grid (25 cells; null = unshot)
+ * @returns {{coord: string|null, comment: string}}
+ */
+export function parseBattleshipResponse(content, tracking) {
+    const ROWS = 'ABCDE';
+    const COLS = '12345';
+
+    const coordToIndex = (coord) => {
+        if (typeof coord !== 'string') return -1;
+        const c = coord.trim().toUpperCase().replace(/[-\s]/g, '');
+        // "A1" form
+        let m = c.match(/^([A-E])([1-5])$/);
+        if (m) return ROWS.indexOf(m[1]) * 5 + (parseInt(m[2]) - 1);
+        // "1A" form
+        m = c.match(/^([1-5])([A-E])$/);
+        if (m) return ROWS.indexOf(m[2]) * 5 + (parseInt(m[1]) - 1);
+        return -1;
+    };
+
+    const isValidCell = (idx) => idx >= 0 && idx < 25 && tracking[idx] === null;
+
+    // Strategy 1: Direct JSON parse
+    try {
+        const obj = JSON.parse(content);
+        if (obj.coord !== undefined && obj.coord !== null) {
+            const idx = coordToIndex(String(obj.coord));
+            if (isValidCell(idx)) return { coord: ROWS[Math.floor(idx / 5)] + COLS[idx % 5], comment: obj.comment || '' };
+        }
+    } catch (e) { /* not pure JSON */ }
+
+    // Strategy 2: Extract JSON object from text
+    const jsonMatch = content.match(/\{[\s\S]*?\}/);
+    if (jsonMatch) {
+        try {
+            const obj = JSON.parse(jsonMatch[0]);
+            if (obj.coord !== undefined && obj.coord !== null) {
+                const idx = coordToIndex(String(obj.coord));
+                if (isValidCell(idx)) return { coord: ROWS[Math.floor(idx / 5)] + COLS[idx % 5], comment: obj.comment || '' };
+            }
+        } catch (e) { /* extraction failed */ }
+    }
+
+    // Strategy 3: Keyword-based — "coord": "B3" / "shot at C4" / "attack D2"
+    const kwMatch = content.match(/(?:coord|coordinate|shot|attack|fire|target)["\s:]*([A-E][1-5]|[1-5][A-E])/i);
+    if (kwMatch) {
+        const idx = coordToIndex(kwMatch[1]);
+        if (isValidCell(idx)) return { coord: ROWS[Math.floor(idx / 5)] + COLS[idx % 5], comment: content.substring(0, 100) };
+    }
+
+    // Strategy 4: Find any coordinate-like token anywhere in the text
+    const anyMatch = content.match(/\b([A-Ea-e][1-5]|[1-5][A-Ea-e])\b/);
+    if (anyMatch) {
+        const idx = coordToIndex(anyMatch[1]);
+        if (isValidCell(idx)) return { coord: ROWS[Math.floor(idx / 5)] + COLS[idx % 5], comment: content.substring(0, 100) };
+    }
+
+    // No valid coordinate found
+    return { coord: null, comment: content.substring(0, 100) };
+}

@@ -15,6 +15,7 @@
     <div id="game-tabs">
         <button class="game-tab active" data-game="pong">🏓 Pong</button>
         <button class="game-tab" data-game="tictactoe">❌⭕ Tic-Tac-Toe</button>
+        <button class="game-tab" data-game="battleship">🚢 Battleship</button>
     </div>
 
     <!-- SETUP PANEL -->
@@ -95,6 +96,18 @@
             </div>
         </div>
 
+        <!-- BATTLESHIP-SPECIFIC OPTIONS -->
+        <div class="setup-row" id="battleship-options" style="display:none;">
+            <div class="setup-group" style="max-width: 160px;">
+                <label>Tick Rate (ms)</label>
+                <input type="number" id="bs-tick-rate" value="1000" min="500" max="5000" step="100">
+            </div>
+            <div class="setup-group" style="flex-direction: row; align-items: center; gap: 8px; max-width: none;">
+                <input type="checkbox" id="bs-strategy-hints" checked>
+                <label for="bs-strategy-hints" style="margin: 0; cursor: pointer;">🧠 Strategy hints (hunt/target mode)</label>
+            </div>
+        </div>
+
         <button id="btn-start">▶ Start Match</button>
     </div>
 
@@ -146,6 +159,33 @@
             </div>
         </div>
 
+        <!-- BATTLESHIP GAME -->
+        <div id="battleship-game-container" class="game-container" style="display:none;">
+            <div id="scoreboard">
+                <span class="score-a" id="bs-score-a">0</span>
+                <span class="player-model" id="player-model-a"></span>
+                <span style="color:var(--color-text-secondary); font-size:0.9rem;" id="bs-match-status">⚓</span>
+                <span class="score-b" id="bs-score-b">0</span>
+                <span class="player-model" id="player-model-b"></span>
+            </div>
+            <div id="bs-boards">
+                <div class="bs-board-wrap">
+                    <div class="bs-board-label">Player A's fleet</div>
+                    <div class="bs-board" id="bs-board-a"></div>
+                </div>
+                <div class="bs-board-wrap">
+                    <div class="bs-board-label">Player B's fleet</div>
+                    <div class="bs-board" id="bs-board-b"></div>
+                </div>
+            </div>
+            <div id="game-controls">
+                <button class="game-btn bs-btn" id="bs-btn-pause">⏸ Pause</button>
+                <button class="game-btn bs-btn" id="bs-btn-resume">▶ Resume</button>
+                <button class="game-btn bs-btn" id="bs-btn-reset">↻ Reset</button>
+                <button class="game-btn bs-btn" id="bs-btn-new">⚙ New Setup</button>
+            </div>
+        </div>
+
         <div id="chat-panel">
             <div id="chat-header">
                 <span>💬 Trash Talk</span>
@@ -184,6 +224,7 @@
     <script type="module">
         import { startMatch as pongStart, pauseMatch as pongPause, resumeMatch as pongResume, resetMatch as pongReset, newMatch as pongNew, setPreset as pongSetPreset } from './src/game-engine.js';
         import { startMatch as tttStart, pauseMatch as tttPause, resumeMatch as tttResume, resetMatch as tttReset, newMatch as tttNew, setPreset as tttSetPreset } from './src/tictactoe-engine.js';
+        import { startMatch as bsStart, pauseMatch as bsPause, resumeMatch as bsResume, resetMatch as bsReset, newMatch as bsNew, setPreset as bsSetPreset } from './src/battleship-engine.js';
         import { saveConfig, loadConfig, loadMatchHistory } from './src/llm-client.js';
 
         // --- Current game state ---
@@ -209,10 +250,17 @@
                 if (currentGame === 'pong') {
                     document.getElementById('pong-options').style.display = 'flex';
                     document.getElementById('ttt-options').style.display = 'none';
+                    document.getElementById('battleship-options').style.display = 'none';
                     currentEngine = { start: pongStart, pause: pongPause, resume: pongResume, reset: pongReset, new: pongNew, setPreset: pongSetPreset };
+                } else if (currentGame === 'battleship') {
+                    document.getElementById('pong-options').style.display = 'none';
+                    document.getElementById('ttt-options').style.display = 'none';
+                    document.getElementById('battleship-options').style.display = 'flex';
+                    currentEngine = { start: bsStart, pause: bsPause, resume: bsResume, reset: bsReset, new: bsNew, setPreset: bsSetPreset };
                 } else {
                     document.getElementById('pong-options').style.display = 'none';
                     document.getElementById('ttt-options').style.display = 'flex';
+                    document.getElementById('battleship-options').style.display = 'none';
                     currentEngine = { start: tttStart, pause: tttPause, resume: tttResume, reset: tttReset, new: tttNew, setPreset: tttSetPreset };
                 }
 
@@ -222,12 +270,12 @@
                     const savedB = await loadConfig(`${currentGame}-prompt-b`).catch(() => null);
                     if (savedA !== null && savedA !== undefined) {
                         document.getElementById('prompt-a').value = savedA;
-                    } else if (currentGame === 'tictactoe') {
+                    } else if (currentGame !== 'pong') {
                         currentEngine.setPreset('a', 'aggressive');
                     }
                     if (savedB !== null && savedB !== undefined) {
                         document.getElementById('prompt-b').value = savedB;
-                    } else if (currentGame === 'tictactoe') {
+                    } else if (currentGame !== 'pong') {
                         currentEngine.setPreset('b', 'philosophical');
                     }
                 }
@@ -246,6 +294,11 @@
         document.getElementById('ttt-btn-resume').addEventListener('click', () => currentEngine.resume());
         document.getElementById('ttt-btn-reset').addEventListener('click', () => currentEngine.reset());
         document.getElementById('ttt-btn-new').addEventListener('click', () => currentEngine.new());
+        // Battleship buttons
+        document.getElementById('bs-btn-pause').addEventListener('click', () => currentEngine.pause());
+        document.getElementById('bs-btn-resume').addEventListener('click', () => currentEngine.resume());
+        document.getElementById('bs-btn-reset').addEventListener('click', () => currentEngine.reset());
+        document.getElementById('bs-btn-new').addEventListener('click', () => currentEngine.new());
 
         // --- Wire up preset buttons ---
         document.querySelectorAll('.preset-btn').forEach(btn => {
@@ -255,7 +308,7 @@
         });
 
         // --- Load saved config on startup (with retry for Tauri readiness) ---
-        const CONFIG_KEYS = ['endpoint-a', 'apikey-a', 'endpoint-b', 'apikey-b', 'model-a', 'model-b', 'max-score', 'tick-rate', 'ball-speed', 'ttt-best-of', 'ttt-tick-rate', 'pong-prompt-a', 'pong-prompt-b', 'ttt-prompt-a', 'ttt-prompt-b'];
+        const CONFIG_KEYS = ['endpoint-a', 'apikey-a', 'endpoint-b', 'apikey-b', 'model-a', 'model-b', 'max-score', 'tick-rate', 'ball-speed', 'ttt-best-of', 'ttt-tick-rate', 'bs-tick-rate', 'bs-strategy-hints', 'pong-prompt-a', 'pong-prompt-b', 'ttt-prompt-a', 'ttt-prompt-b', 'battleship-prompt-a', 'battleship-prompt-b'];
 
         async function loadAllConfig() {
             for (const key of CONFIG_KEYS) {
@@ -263,7 +316,9 @@
                     const saved = await loadConfig(key);
                     if (saved !== null && saved !== undefined) {
                         const el = document.getElementById(key);
-                        if (el) el.value = saved;
+                        if (!el) continue;
+                        if (el.type === 'checkbox') el.checked = (saved === true || saved === 'true');
+                        else el.value = saved;
                     }
                 } catch (e) {
                     // Tauri not ready yet — will retry
@@ -294,7 +349,7 @@
             matches.slice().reverse().forEach(m => {
                 const tr = document.createElement('tr');
                 const date = m.timestamp ? new Date(m.timestamp).toLocaleString() : '';
-                const game = m.game === 'pong' ? '🏓 Pong' : (m.game === 'tictactoe' ? '❌⭕ TTT' : m.game || '');
+                const game = m.game === 'pong' ? '🏓 Pong' : (m.game === 'tictactoe' ? '❌⭕ TTT' : (m.game === 'battleship' ? '🚢 Battleship' : m.game || ''));
                 const models = `${m.modelA || '?'} vs ${m.modelB || '?'}`;
                 const score = m.draws != null ? `${m.scoreA}-${m.scoreB} (${m.draws}D)` : `${m.scoreA}-${m.scoreB}`;
                 const winner = m.winner === 'TIE' ? '🤝 TIE' : `🏆 ${m.winner || ''}`;
@@ -322,20 +377,22 @@
             CONFIG_KEYS.forEach(async (key) => {
                 const el = document.getElementById(key);
                 if (el) {
-                    try { await saveConfig(key, el.value); } catch (e) {}
+                    const val = el.type === 'checkbox' ? el.checked : el.value;
+                    try { await saveConfig(key, val); } catch (e) {}
                 }
             });
         }
 
         const configInputs = document.querySelectorAll('#setup-panel input, #setup-panel textarea');
         configInputs.forEach(input => {
+            const val = () => input.type === 'checkbox' ? input.checked : input.value;
             // Save on every keystroke — Tauri invoke is local, fast enough
             input.addEventListener('input', async () => {
-                try { await saveConfig(input.id, input.value); } catch (e) {}
+                try { await saveConfig(input.id, val()); } catch (e) {}
             });
             // Also save on blur (redundant but safe)
             input.addEventListener('change', async () => {
-                try { await saveConfig(input.id, input.value); } catch (e) {}
+                try { await saveConfig(input.id, val()); } catch (e) {}
             });
         });
 

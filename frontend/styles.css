@@ -358,6 +358,63 @@ h1 {
 .ttt-gameover .ttt-winner { opacity: 1; }
 
 /* ===================================================================
+   BATTLESHIP BOARD
+   =================================================================== */
+#bs-boards {
+    display: flex;
+    gap: 24px;
+    justify-content: center;
+    flex-wrap: wrap;
+    width: 100%;
+}
+
+.bs-board-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+}
+
+.bs-board-label {
+    font-size: 0.75rem;
+    color: var(--color-text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.bs-board {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    grid-template-rows: repeat(5, 1fr);
+    gap: 3px;
+    width: 260px;
+    max-width: 260px;
+    aspect-ratio: 1;
+    background: var(--color-border);
+    border: 2px solid var(--color-border);
+    border-radius: var(--border-radius);
+    padding: 4px;
+}
+
+.bs-cell {
+    background: var(--color-bg-tertiary);
+    border-radius: 3px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.15rem;
+    line-height: 1;
+    transition: background var(--transition-speed);
+    user-select: none;
+}
+
+.bs-ship { background: var(--color-accent-player-a); }
+#bs-board-b .bs-ship { background: var(--color-accent-player-b); }
+
+.bs-hit { background: rgba(255, 82, 82, 0.35); }
+.bs-miss { background: rgba(120, 120, 140, 0.25); }
+
+/* ===================================================================
    PLAYER MODEL LABELS
    =================================================================== */
 .player-model {
