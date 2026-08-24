@@ -9,7 +9,13 @@
 <body>
 
     <h1>🏓 BotBowl — LLM Arena</h1>
-    <p class="subtitle">Two language models play Pong. The loser blames the tokenizer.</p>
+    <p class="subtitle">Two language models play games. The loser blames the tokenizer.</p>
+
+    <!-- GAME TABS -->
+    <div id="game-tabs">
+        <button class="game-tab active" data-game="pong">🏓 Pong</button>
+        <button class="game-tab" data-game="tictactoe">❌⭕ Tic-Tac-Toe</button>
+    </div>
 
     <!-- SETUP PANEL -->
     <div id="setup-panel">
@@ -61,7 +67,8 @@
             </div>
         </div>
 
-        <div class="setup-row">
+        <!-- PONG-SPECIFIC OPTIONS -->
+        <div class="setup-row" id="pong-options">
             <div class="setup-group" style="max-width: 120px;">
                 <label>Max Score</label>
                 <input type="number" id="max-score" value="5" min="1" max="21">
@@ -76,12 +83,25 @@
             </div>
         </div>
 
+        <!-- TTT-SPECIFIC OPTIONS -->
+        <div class="setup-row" id="ttt-options" style="display:none;">
+            <div class="setup-group" style="max-width: 120px;">
+                <label>Best Of</label>
+                <input type="number" id="ttt-best-of" value="3" min="1" max="9" step="2">
+            </div>
+            <div class="setup-group" style="max-width: 120px;">
+                <label>Tick Rate (ms)</label>
+                <input type="number" id="ttt-tick-rate" value="1000" min="500" max="5000" step="100">
+            </div>
+        </div>
+
         <button id="btn-start">▶ Start Match</button>
     </div>
 
     <!-- GAME ARENA -->
     <div id="arena">
-        <div id="game-container">
+        <!-- PONG GAME -->
+        <div id="pong-game-container" class="game-container">
             <div id="scoreboard">
                 <span class="score-a" id="score-a">0</span>
                 <span style="color:var(--color-text-secondary); font-size:0.9rem;" id="match-status">VS</span>
@@ -93,6 +113,32 @@
                 <button class="game-btn" id="btn-resume">▶ Resume</button>
                 <button class="game-btn" id="btn-reset">↻ Reset</button>
                 <button class="game-btn" id="btn-new">⚙ New Setup</button>
+            </div>
+        </div>
+
+        <!-- TIC-TAC-TOE GAME -->
+        <div id="ttt-game-container" class="game-container" style="display:none;">
+            <div id="scoreboard">
+                <span class="score-a" id="ttt-score-a">0</span>
+                <span style="color:var(--color-text-secondary); font-size:0.9rem;" id="ttt-match-status">G1/3</span>
+                <span class="score-b" id="ttt-score-b">0</span>
+            </div>
+            <div id="ttt-board">
+                <div class="ttt-cell" id="ttt-cell-0"></div>
+                <div class="ttt-cell" id="ttt-cell-1"></div>
+                <div class="ttt-cell" id="ttt-cell-2"></div>
+                <div class="ttt-cell" id="ttt-cell-3"></div>
+                <div class="ttt-cell" id="ttt-cell-4"></div>
+                <div class="ttt-cell" id="ttt-cell-5"></div>
+                <div class="ttt-cell" id="ttt-cell-6"></div>
+                <div class="ttt-cell" id="ttt-cell-7"></div>
+                <div class="ttt-cell" id="ttt-cell-8"></div>
+            </div>
+            <div id="game-controls">
+                <button class="game-btn ttt-btn" id="ttt-btn-pause">⏸ Pause</button>
+                <button class="game-btn ttt-btn" id="ttt-btn-resume">▶ Resume</button>
+                <button class="game-btn ttt-btn" id="ttt-btn-reset">↻ Reset</button>
+                <button class="game-btn ttt-btn" id="ttt-btn-new">⚙ New Setup</button>
             </div>
         </div>
 
@@ -110,27 +156,58 @@
     </div>
 
     <script type="module">
-        import { startMatch, pauseMatch, resumeMatch, resetMatch, newMatch, setPreset } from './src/game-engine.js';
+        import { startMatch as pongStart, pauseMatch as pongPause, resumeMatch as pongResume, resetMatch as pongReset, newMatch as pongNew, setPreset as pongSetPreset } from './src/game-engine.js';
+        import { startMatch as tttStart, pauseMatch as tttPause, resumeMatch as tttResume, resetMatch as tttReset, newMatch as tttNew, setPreset as tttSetPreset } from './src/tictactoe-engine.js';
         import { saveConfig, loadConfig } from './src/llm-client.js';
 
-        // Wire up buttons
-        document.getElementById('btn-start').addEventListener('click', startMatch);
-        document.getElementById('btn-pause').addEventListener('click', pauseMatch);
-        document.getElementById('btn-resume').addEventListener('click', resumeMatch);
-        document.getElementById('btn-reset').addEventListener('click', resetMatch);
-        document.getElementById('btn-new').addEventListener('click', newMatch);
+        // --- Current game state ---
+        let currentGame = 'pong';
+        let currentEngine = { start: pongStart, pause: pongPause, resume: pongResume, reset: pongReset, new: pongNew, setPreset: pongSetPreset };
 
-        // Wire up preset buttons
-        document.querySelectorAll('.preset-btn').forEach(btn => {
-            btn.addEventListener('click', () => {
-                setPreset(btn.dataset.player, btn.dataset.preset);
+        // --- Tab switching ---
+        document.querySelectorAll('.game-tab').forEach(tab => {
+            tab.addEventListener('click', () => {
+                document.querySelectorAll('.game-tab').forEach(t => t.classList.remove('active'));
+                tab.classList.add('active');
+                currentGame = tab.dataset.game;
+
+                if (currentGame === 'pong') {
+                    document.getElementById('pong-options').style.display = 'flex';
+                    document.getElementById('ttt-options').style.display = 'none';
+                    currentEngine = { start: pongStart, pause: pongPause, resume: pongResume, reset: pongReset, new: pongNew, setPreset: pongSetPreset };
+                } else {
+                    document.getElementById('pong-options').style.display = 'none';
+                    document.getElementById('ttt-options').style.display = 'flex';
+                    currentEngine = { start: tttStart, pause: tttPause, resume: tttResume, reset: tttReset, new: tttNew, setPreset: tttSetPreset };
+                }
             });
         });
 
-        // Load saved config on startup
-        window.addEventListener('DOMContentLoaded', async () => {
-            const keys = ['endpoint-a', 'apikey-a', 'endpoint-b', 'apikey-b', 'model-a', 'model-b', 'max-score', 'tick-rate', 'ball-speed'];
-            for (const key of keys) {
+        // --- Wire up buttons (delegated to current engine) ---
+        document.getElementById('btn-start').addEventListener('click', () => currentEngine.start());
+        // Pong buttons
+        document.getElementById('btn-pause').addEventListener('click', () => currentEngine.pause());
+        document.getElementById('btn-resume').addEventListener('click', () => currentEngine.resume());
+        document.getElementById('btn-reset').addEventListener('click', () => currentEngine.reset());
+        document.getElementById('btn-new').addEventListener('click', () => currentEngine.new());
+        // TTT buttons
+        document.getElementById('ttt-btn-pause').addEventListener('click', () => currentEngine.pause());
+        document.getElementById('ttt-btn-resume').addEventListener('click', () => currentEngine.resume());
+        document.getElementById('ttt-btn-reset').addEventListener('click', () => currentEngine.reset());
+        document.getElementById('ttt-btn-new').addEventListener('click', () => currentEngine.new());
+
+        // --- Wire up preset buttons ---
+        document.querySelectorAll('.preset-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                currentEngine.setPreset(btn.dataset.player, btn.dataset.preset);
+            });
+        });
+
+        // --- Load saved config on startup (with retry for Tauri readiness) ---
+        const CONFIG_KEYS = ['endpoint-a', 'apikey-a', 'endpoint-b', 'apikey-b', 'model-a', 'model-b', 'max-score', 'tick-rate', 'ball-speed', 'ttt-best-of', 'ttt-tick-rate'];
+
+        async function loadAllConfig() {
+            for (const key of CONFIG_KEYS) {
                 try {
                     const saved = await loadConfig(key);
                     if (saved !== null && saved !== undefined) {
@@ -138,24 +215,57 @@
                         if (el) el.value = saved;
                     }
                 } catch (e) {
-                    // ignore — first run has no saved config
+                    // Tauri not ready yet — will retry
+                    return false;
                 }
             }
-            console.log('🏓 BotBowl loaded. Configure and click Start Match.');
-        });
+            console.log('🏓 BotBowl loaded. Config restored from local store.');
+            return true;
+        }
 
-        // Save config on input change
-        const configInputs = document.querySelectorAll('#setup-panel input, #setup-panel textarea');
-        configInputs.forEach(input => {
-            input.addEventListener('change', async () => {
-                const key = input.id;
-                const value = input.value;
-                try {
-                    await saveConfig(key, value);
-                } catch (e) {
-                    // ignore save errors
+        // Retry loop — Tauri __TAURI__ may not be ready on first try
+        (async () => {
+            for (let attempt = 0; attempt < 10; attempt++) {
+                if (await loadAllConfig()) return;
+                await new Promise(r => setTimeout(r, 200));
+            }
+            console.log('🏓 BotBowl loaded (no saved config or Tauri unavailable).');
+        })();
+
+        // --- Save config on every keystroke (input) + blur (change) ---
+        // Also save right before match start to catch any unsaved values.
+        function saveAllConfig() {
+            CONFIG_KEYS.forEach(async (key) => {
+                const el = document.getElementById(key);
+                if (el) {
+                    try { await saveConfig(key, el.value); } catch (e) {}
                 }
             });
+        }
+
+        const configInputs = document.querySelectorAll('#setup-panel input, #setup-panel textarea');
+        configInputs.forEach(input => {
+            // Save on every keystroke — Tauri invoke is local, fast enough
+            input.addEventListener('input', async () => {
+                try { await saveConfig(input.id, input.value); } catch (e) {}
+            });
+            // Also save on blur (redundant but safe)
+            input.addEventListener('change', async () => {
+                try { await saveConfig(input.id, input.value); } catch (e) {}
+            });
+        });
+
+        // Save all config before starting any match
+        const _origStartPong = pongStart;
+        const _origStartTTT = tttStart;
+        // Wrap start functions — we can't reassign imports, so we intercept at the button level below
+
+        // Intercept Start button clicks to save config first
+        ['btn-start', 'ttt-btn-start'].forEach(btnId => {
+            const btn = document.getElementById(btnId);
+            if (btn) {
+                btn.addEventListener('click', () => saveAllConfig(), { capture: true });
+            }
         });
     </script>
 </body>

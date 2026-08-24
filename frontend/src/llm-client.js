@@ -92,3 +92,62 @@ export function parseLLMResponse(content) {
 
     return { direction: 'stay', comment: content.substring(0, 100) };
 }
+
+/**
+ * Parses an LLM response for Tic-Tac-Toe — extracts move (0-8) and comment.
+ * Validates that the move is a valid, empty cell.
+ *
+ * @param {string} content - Raw LLM response
+ * @param {Array} board - Current board state (9 cells)
+ * @returns {{move: number|null, comment: string}}
+ */
+export function parseTTTResponse(content, board) {
+    // Strategy 1: Direct JSON parse
+    try {
+        const obj = JSON.parse(content);
+        if (obj.move !== undefined && obj.move !== null) {
+            const move = parseInt(obj.move);
+            if (!isNaN(move) && move >= 0 && move <= 8 && board[move] === null) {
+                return { move, comment: obj.comment || '' };
+            }
+        }
+    } catch (e) { /* not pure JSON */ }
+
+    // Strategy 2: Extract JSON object from text
+    const jsonMatch = content.match(/\{[\s\S]*?\}/);
+    if (jsonMatch) {
+        try {
+            const obj = JSON.parse(jsonMatch[0]);
+            if (obj.move !== undefined && obj.move !== null) {
+                const move = parseInt(obj.move);
+                if (!isNaN(move) && move >= 0 && move <= 8 && board[move] === null) {
+                    return { move, comment: obj.comment || '' };
+                }
+            }
+        } catch (e) { /* extraction failed */ }
+    }
+
+    // Strategy 3: Find a number 0-8 that refers to an empty cell
+    // Look for "move": N or "position": N or just a standalone number
+    const moveMatch = content.match(/(?:move|position)["\s:]+(\d)/i);
+    if (moveMatch) {
+        const move = parseInt(moveMatch[1]);
+        if (!isNaN(move) && move >= 0 && move <= 8 && board[move] === null) {
+            return { move, comment: content.substring(0, 100) };
+        }
+    }
+
+    // Strategy 4: Find any number 0-8 that's an empty cell
+    const allNumbers = content.match(/\d/g);
+    if (allNumbers) {
+        for (const n of allNumbers) {
+            const move = parseInt(n);
+            if (move >= 0 && move <= 8 && board[move] === null) {
+                return { move, comment: content.substring(0, 100) };
+            }
+        }
+    }
+
+    // No valid move found
+    return { move: null, comment: content.substring(0, 100) };
+}
