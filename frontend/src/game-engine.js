@@ -51,8 +51,10 @@ export function setPreset(player, presetName) {
 // --- Config reading ---
 function readConfigFromDOM() {
     return {
-        endpoint: document.getElementById('api-endpoint').value.trim(),
-        apiKey: document.getElementById('api-key').value.trim(),
+        endpointA: document.getElementById('endpoint-a').value.trim(),
+        apiKeyA: document.getElementById('apikey-a').value.trim(),
+        endpointB: document.getElementById('endpoint-b').value.trim(),
+        apiKeyB: document.getElementById('apikey-b').value.trim(),
         modelA: document.getElementById('model-a').value.trim() || 'deepseek-v4-flash',
         modelB: document.getElementById('model-b').value.trim() || 'deepseek-v4-flash',
         promptA: document.getElementById('prompt-a').value.trim(),
@@ -120,6 +122,7 @@ function checkCollisions() {
         const hitPos = (ball.y - (pa.y + gameState.paddleHeight / 2)) / (gameState.paddleHeight / 2);
         ball.vy = hitPos * config.ballSpeed;
         gameState.rallyCount++;
+        lastResult.a = 'hit';
     }
 
     if (ball.x + ball.radius >= pb.x &&
@@ -130,10 +133,21 @@ function checkCollisions() {
         const hitPos = (ball.y - (pb.y + gameState.paddleHeight / 2)) / (gameState.paddleHeight / 2);
         ball.vy = hitPos * config.ballSpeed;
         gameState.rallyCount++;
+        lastResult.b = 'hit';
     }
 
-    if (ball.x < 0) { pb.score++; onPointScored('b'); }
-    if (ball.x > gameState.canvasWidth) { pa.score++; onPointScored('a'); }
+    if (ball.x < 0) {
+        pb.score++;
+        lastResult.a = 'miss';  // A missed the ball
+        lastResult.b = 'hit';   // B's shot got past A
+        onPointScored('b');
+    }
+    if (ball.x > gameState.canvasWidth) {
+        pa.score++;
+        lastResult.b = 'miss';  // B missed the ball
+        lastResult.a = 'hit';   // A's shot got past B
+        onPointScored('a');
+    }
 }
 
 function onPointScored(scorer) {
@@ -166,17 +180,10 @@ function onPointScored(scorer) {
         return;
     }
 
-    // Ball serves towards the player who is LOSING (behind in the match)
-    const aScore = gameState.paddleA.score;
-    const bScore = gameState.paddleB.score;
-    let serveDirection;
-    if (aScore < bScore) {
-        serveDirection = -1;  // A is behind — serve left towards A
-    } else if (bScore < aScore) {
-        serveDirection = 1;   // B is behind — serve right towards B
-    } else {
-        serveDirection = scorer === 'a' ? 1 : -1;  // tied — serve to whoever lost the point
-    }
+    // Ball serves towards the player who LOST the point
+    // A scored → ball goes right to B (who lost) → direction = 1
+    // B scored → ball goes left to A (who lost) → direction = -1
+    const serveDirection = scorer === 'a' ? 1 : -1;
     resetBall(serveDirection);
 }
 
@@ -236,7 +243,48 @@ function render() {
     }
 }
 
-// --- LLM prompt building (with opponent context) ---
+// --- Ball trajectory prediction ---
+// Simulates ball physics forward until it reaches the target x (player's paddle x)
+// Returns { predictedY, framesToArrive, bounces } or null if ball moving away
+function predictBallAtX(targetX) {
+    const ball = gameState.ball;
+    const w = gameState.canvasWidth;
+    const h = gameState.canvasHeight;
+
+    // Ball must be heading toward targetX
+    const movingToward = (targetX < ball.x && ball.vx < 0) || (targetX > ball.x && ball.vx > 0);
+    if (!movingToward) return null;
+
+    let x = ball.x, y = ball.y, vx = ball.vx, vy = ball.vy;
+    let frames = 0;
+    let bounces = 0;
+    const maxFrames = 1000; // safety limit
+
+    while (frames < maxFrames) {
+        x += vx;
+        y += vy;
+        frames++;
+
+        // Wall bounces (top/bottom)
+        if (y - ball.radius < 0) { y = ball.radius; vy = -vy; bounces++; }
+        if (y + ball.radius > h) { y = h - ball.radius; vy = -vy; bounces++; }
+
+        // Check if we've reached targetX
+        if (targetX < ball.x) {
+            // Moving left — check if x <= targetX
+            if (x <= targetX) return { predictedY: y, framesToArrive: frames, bounces };
+        } else {
+            // Moving right — check if x >= targetX
+            if (x >= targetX) return { predictedY: y, framesToArrive: frames, bounces };
+        }
+    }
+    return { predictedY: y, framesToArrive: frames, bounces };
+}
+
+// --- Track last hit/miss for feedback ---
+let lastResult = { a: null, b: null }; // 'hit' | 'miss' | null
+
+// --- LLM prompt building (with opponent context + prediction + feedback) ---
 function buildGameStatePrompt(player, opponentComments) {
     const ball = gameState.ball;
     const myPaddle = player === 'a' ? gameState.paddleA : gameState.paddleB;
@@ -253,12 +301,64 @@ function buildGameStatePrompt(player, opponentComments) {
 
     const ballVerticalTrend = ball.vy > 0 ? 'moving DOWN' : ball.vy < 0 ? 'moving UP' : 'flat';
     const canvasH = gameState.canvasHeight;
+    const canvasW = gameState.canvasWidth;
     const myPaddleCenter = myPaddle.y + gameState.paddleHeight / 2;
     const ballYNorm = (ball.y / canvasH).toFixed(2);
     const myPaddleYNorm = (myPaddleCenter / canvasH).toFixed(2);
-    const ballAbovePaddle = ball.y < myPaddleCenter;
 
-    // Build opponent context section — this is the key change
+    // --- Trajectory prediction ---
+    const myPaddleX = player === 'a' ? gameState.paddleA.x + gameState.paddleWidth : gameState.paddleB.x;
+    const prediction = predictBallAtX(myPaddleX);
+
+    let predictionBlock = '';
+    let actionGuidance = '';
+
+    if (prediction && ballHeading.includes('TOWARD')) {
+        const predY = Math.round(prediction.predictedY);
+        const predYNorm = (prediction.predictedY / canvasH).toFixed(2);
+        const diff = prediction.predictedY - myPaddleCenter;
+        const diffRounded = Math.round(Math.abs(diff));
+        const framesLeft = prediction.framesToArrive;
+        const framesNeeded = Math.ceil(diffRounded / gameState.paddleSpeed);
+        const canReach = framesNeeded <= framesLeft;
+        const dirNeeded = diff > 0 ? 'DOWN' : diff < 0 ? 'UP' : 'STAY';
+
+        predictionBlock = `
+TRAJECTORY PREDICTION:
+- When the ball reaches your paddle line (x=${Math.round(myPaddleX)}), it will be at y=${predY} (normalized: ${predYNorm})
+- Wall bounces before arrival: ${prediction.bounces}
+- Ball arrives in ~${framesLeft} frames
+- Your paddle center is at y=${Math.round(myPaddleCenter)}
+- You need to move ${dirNeeded} by ${diffRounded}px to intercept
+- Your paddle moves ${gameState.paddleSpeed}px/frame, so you need ~${framesNeeded} frames to get there
+- You ${canReach ? 'CAN' : 'CANNOT'} reach it in time!`;
+
+        if (Math.abs(diff) < gameState.paddleHeight / 2) {
+            actionGuidance = `\nYOUR PADDLE IS ALREADY ALIGNED — STAY.`;
+        } else {
+            actionGuidance = `\nACTION: Move ${dirNeeded} to intercept the ball at y=${predY}.`;
+        }
+    } else {
+        predictionBlock = `
+TRAJECTORY PREDICTION:
+- Ball is moving AWAY from you — no action needed right now.
+- Stay centered or anticipate the return.`;
+        actionGuidance = `\nThe ball is going to your opponent. STAY or recenter.`;
+    }
+
+    // --- Last result feedback ---
+    let feedbackBlock = '';
+    if (lastResult[player]) {
+        if (lastResult[player] === 'miss') {
+            feedbackBlock = `\n\nFEEDBACK: You MISSED the last ball. Do better this time!`;
+        } else if (lastResult[player] === 'hit') {
+            feedbackBlock = `\n\nFEEDBACK: Nice! You HIT the last ball. Keep it up!`;
+        }
+        // Reset after showing once
+        lastResult[player] = null;
+    }
+
+    // Build opponent context section
     let opponentContext = '';
     if (opponentComments && opponentComments.length > 0) {
         const oppLabel = player === 'a' ? 'Player B' : 'Player A';
@@ -267,18 +367,19 @@ function buildGameStatePrompt(player, opponentComments) {
     }
 
     return `CURRENT GAME STATE:
-- Canvas size: ${gameState.canvasWidth}x${gameState.canvasHeight}
+- Canvas size: ${canvasW}x${canvasH} — y ranges from 0 (top) to ${canvasH} (bottom)
 - Ball position: (${Math.round(ball.x)}, ${Math.round(ball.y)}) — vertical: ${ballYNorm} (0=top, 1=bottom)
 - Ball is ${ballHeading} and ${ballVerticalTrend}
 - Ball velocity: vx=${ball.vx.toFixed(1)}, vy=${ball.vy.toFixed(1)}
 - Your paddle center: y=${Math.round(myPaddleCenter)} (normalized: ${myPaddleYNorm})
-- Ball is ${ballAbovePaddle ? 'ABOVE' : 'BELOW'} your paddle center
+- Your paddle covers y=${Math.round(myPaddle.y)} to y=${Math.round(myPaddle.y + gameState.paddleHeight)} (height: ${gameState.paddleHeight}px)
 - Score: You ${myScore} — ${oppScore} Opponent
-- Rally hits so far: ${gameState.rallyCount}${opponentContext}
+- Rally hits so far: ${gameState.rallyCount}
+${predictionBlock}${actionGuidance}${feedbackBlock}${opponentContext}
 
 You are on the ${player === 'a' ? 'LEFT' : 'RIGHT'} side.
-Decide: should you move UP, DOWN, or STAY?
-Respond with ONLY JSON: {"direction": "up"|"down"|"stay", "comment": "trash talk"}`;
+${Math.abs((prediction?.predictedY ?? myPaddleCenter) - myPaddleCenter) < gameState.paddleHeight / 2 ? 'Your paddle is aligned — STAY.' : `Move ${((prediction?.predictedY ?? myPaddleCenter) > myPaddleCenter) ? 'DOWN' : 'UP'} to reach the predicted ball position.`}
+Respond with ONLY JSON: {"direction": "up"|"down"|"stay", "comment": "trash talk under 2 sentences"}`;
 }
 
 // --- Call a single LLM player ---
@@ -303,7 +404,9 @@ async function callLLM(player) {
     updateTokenCounter(totalTokensBurned);
 
     try {
-        const content = await llmChat(config.endpoint, config.apiKey, model, messages);
+        const endpoint = player === 'a' ? config.endpointA : config.endpointB;
+        const apiKey = player === 'a' ? config.apiKeyA : config.apiKeyB;
+        const content = await llmChat(endpoint, apiKey, model, messages);
 
         // Estimate output tokens
         const outputTokens = Math.ceil(content.length / 4);
@@ -361,13 +464,18 @@ async function llmTick() {
 // --- Match control ---
 export function startMatch() {
     config = readConfigFromDOM();
-    if (!config.endpoint) {
-        alert('Please enter an API endpoint.');
+    if (!config.endpointA) {
+        alert('Please enter an API endpoint for Player A.');
+        return;
+    }
+    if (!config.endpointB) {
+        alert('Please enter an API endpoint for Player B.');
         return;
     }
 
     gameState = createInitialState();
     currentMoves = { a: 'stay', b: 'stay' };
+    lastResult = { a: null, b: null };
     totalTokensBurned = 0;
     llmStatus = { a: 'ready', b: 'ready' };
     currentTurn = 'a';

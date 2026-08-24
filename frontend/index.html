@@ -14,19 +14,14 @@
     <!-- SETUP PANEL -->
     <div id="setup-panel">
         <div class="setup-row">
-            <div class="setup-group">
-                <label>API Endpoint (OpenAI-compatible)</label>
-                <input type="text" id="api-endpoint" value="https://opencode.ai/zen/go/v1" placeholder="https://opencode.ai/zen/go/v1">
-            </div>
-            <div class="setup-group" style="max-width: 200px;">
-                <label>API Key</label>
-                <input type="password" id="api-key" value="" placeholder="your key">
-            </div>
-        </div>
-
-        <div class="setup-row">
             <!-- Player A -->
             <div class="setup-group player-a-border">
+                <label>Player A — Endpoint</label>
+                <input type="text" id="endpoint-a" value="https://opencode.ai/zen/go/v1" placeholder="https://opencode.ai/zen/go/v1 or http://localhost:11434/v1">
+
+                <label>Player A — API Key</label>
+                <input type="password" id="apikey-a" value="" placeholder="API key (optional for local)">
+
                 <label>Player A — Model</label>
                 <input type="text" id="model-a" value="deepseek-v4-flash" placeholder="model name">
 
@@ -44,6 +39,12 @@
 
             <!-- Player B -->
             <div class="setup-group player-b-border">
+                <label>Player B — Endpoint</label>
+                <input type="text" id="endpoint-b" value="https://opencode.ai/zen/go/v1" placeholder="https://opencode.ai/zen/go/v1 or http://localhost:11434/v1">
+
+                <label>Player B — API Key</label>
+                <input type="password" id="apikey-b" value="" placeholder="API key (optional for local)">
+
                 <label>Player B — Model</label>
                 <input type="text" id="model-b" value="deepseek-v4-flash" placeholder="model name">
 
@@ -128,7 +129,7 @@
 
         // Load saved config on startup
         window.addEventListener('DOMContentLoaded', async () => {
-            const keys = ['api-endpoint', 'api-key', 'model-a', 'model-b', 'max-score', 'tick-rate', 'ball-speed'];
+            const keys = ['endpoint-a', 'apikey-a', 'endpoint-b', 'apikey-b', 'model-a', 'model-b', 'max-score', 'tick-rate', 'ball-speed'];
             for (const key of keys) {
                 try {
                     const saved = await loadConfig(key);
