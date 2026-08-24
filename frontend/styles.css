@@ -569,10 +569,60 @@ h1 {
     white-space: nowrap;
 }
 
-#leaderboard-table .lb-bygame {
-    color: var(--color-text-secondary);
-    white-space: nowrap;
+/* Per-game leaderboard sections */
+.lb-game-section {
+    margin-bottom: var(--spacing-md);
+    border-bottom: 1px solid var(--color-border);
+    padding-bottom: var(--spacing-md);
 }
+
+.lb-game-section:last-child {
+    border-bottom: none;
+    margin-bottom: 0;
+    padding-bottom: 0;
+}
+
+.lb-game-title {
+    font-size: 0.85rem;
+    font-weight: bold;
+    color: var(--color-text-primary);
+    margin-bottom: var(--spacing-xs);
+    padding-bottom: var(--spacing-xs);
+    border-bottom: 1px dashed var(--color-border);
+}
+
+.lb-game-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.75rem;
+}
+
+.lb-game-table th,
+.lb-game-table td {
+    text-align: left;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--color-border);
+}
+
+.lb-game-table th {
+    color: var(--color-text-secondary);
+    font-size: 0.65rem;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.lb-game-table tr:hover td {
+    background: var(--color-bg-tertiary);
+}
+
+.lb-game-table tr.lb-first td {
+    color: var(--color-ball);
+}
+
+.lb-rank { width: 30px; }
+.lb-model { font-weight: bold; }
+.lb-w, .lb-l, .lb-t, .lb-games, .lb-tokens { width: 50px; text-align: center; }
+.lb-winrate { width: 50px; text-align: center; }
 
 .panel-empty {
     color: var(--color-text-secondary);

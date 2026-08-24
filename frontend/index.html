@@ -250,23 +250,7 @@
             <span id="leaderboard-hint">from match history</span>
         </div>
         <div id="leaderboard-body" style="display:none;">
-            <table id="leaderboard-table">
-                <thead>
-                    <tr>
-                        <th>#</th>
-                        <th>Model</th>
-                        <th>W</th>
-                        <th>L</th>
-                        <th>T</th>
-                        <th>Win%</th>
-                        <th>Games</th>
-                        <th>Tokens</th>
-                        <th>By game</th>
-                    </tr>
-                </thead>
-                <tbody id="leaderboard-tbody"></tbody>
-            </table>
-            <p id="leaderboard-empty" class="panel-empty" style="display:none;">No ranked matches yet — play two different models.</p>
+            <!-- Per-game sections rendered here dynamically -->
         </div>
     </div>
 
@@ -423,9 +407,10 @@
             console.log('🏓 BotBowl loaded (no saved config or Tauri unavailable).');
         })();
 
-        // --- Match history + leaderboard ---
+        // --- Match history + leaderboard (per-game sections) ---
         const GAME_LABELS = { pong: '🏓', tictactoe: '❌⭕', battleship: '🚢', connect4: '🔴🟡' };
         const GAME_NAMES = { pong: '🏓 Pong', tictactoe: '❌⭕ TTT', battleship: '🚢 Battleship', connect4: '🔴🟡 Connect 4' };
+        const GAME_ORDER = ['pong', 'tictactoe', 'battleship', 'connect4'];
 
         function formatTokens(n) {
             if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M';
@@ -433,32 +418,95 @@
             return String(n);
         }
 
-        function formatByGame(byGame) {
-            return Object.entries(byGame || {})
-                .map(([g, s]) => `${GAME_LABELS[g] || g} ${s.wins}-${s.losses}${s.ties ? `-${s.ties}` : ''}`)
-                .join('  ');
+        function computeLeaderboardByGame(matches) {
+            // Group by game, then compute per-model stats within each game
+            const byGame = {};
+            for (const game of GAME_ORDER) {
+                byGame[game] = { games: [], models: new Map() };
+            }
+            for (const m of matches) {
+                const g = m.game || 'pong';
+                if (!byGame[g]) byGame[g] = { games: [], models: new Map() };
+                byGame[g].games.push(m);
+
+                // Player A
+                const mA = m.modelA || 'Unknown A';
+                if (!byGame[g].models.has(mA)) {
+                    byGame[g].models.set(mA, { model: mA, wins: 0, losses: 0, ties: 0, tokens: 0 });
+                }
+                const sA = byGame[g].models.get(mA);
+                if (m.winner === 'a' || m.winner === 'A') sA.wins++;
+                else if (m.winner === 'b' || m.winner === 'B') sA.losses++;
+                else sA.ties++;
+                sA.tokens += m.tokens || 0;
+
+                // Player B
+                const mB = m.modelB || 'Unknown B';
+                if (!byGame[g].models.has(mB)) {
+                    byGame[g].models.set(mB, { model: mB, wins: 0, losses: 0, ties: 0, tokens: 0 });
+                }
+                const sB = byGame[g].models.get(mB);
+                if (m.winner === 'a' || m.winner === 'A') sB.losses++;
+                else if (m.winner === 'b' || m.winner === 'B') sB.wins++;
+                else sB.ties++;
+                sB.tokens += m.tokens || 0;
+            }
+            // Sort models within each game by wins desc, then win rate desc
+            for (const g of GAME_ORDER) {
+                byGame[g].ranked = [...byGame[g].models.values()]
+                    .map(s => ({ ...s, games: s.wins + s.losses + s.ties, winRate: s.games > 0 ? (s.wins / s.games) : 0 }))
+                    .filter(s => s.games > 0)
+                    .sort((a, b) => b.wins - a.wins || b.winRate - a.winRate);
+            }
+            return byGame;
         }
 
         function renderLeaderboardFrom(matches) {
-            const rows = computeLeaderboard(matches);
-            const tbody = document.getElementById('leaderboard-tbody');
-            const empty = document.getElementById('leaderboard-empty');
-            const table = document.getElementById('leaderboard-table');
-            tbody.innerHTML = '';
+            const byGame = computeLeaderboardByGame(matches);
+            const container = document.getElementById('leaderboard-body');
+            container.innerHTML = '';
 
-            const ranked = rows.filter(r => r.games > 0);
-            ranked.forEach((r, i) => {
-                const tr = document.createElement('tr');
-                if (i === 0) tr.classList.add('lb-first');
-                const pct = r.games > 0 ? Math.round(r.winRate * 100) + '%' : '—';
-                tr.innerHTML = `<td>${i + 1}</td><td class="lb-model">${r.model}</td><td>${r.wins}</td><td>${r.losses}</td><td>${r.ties}</td><td>${pct}</td><td>${r.games}</td><td>${formatTokens(r.tokens)}</td><td class="lb-bygame">${formatByGame(r.byGame)}</td>`;
-                tbody.appendChild(tr);
-            });
+            let hasAnyData = false;
 
-            const hasData = ranked.length > 0;
-            table.style.display = hasData ? 'table' : 'none';
-            empty.style.display = hasData ? 'none' : 'block';
-            document.getElementById('leaderboard-body').style.display = matches.length ? 'block' : 'none';
+            for (const game of GAME_ORDER) {
+                const data = byGame[game];
+                if (!data || data.ranked.length === 0) continue;
+                hasAnyData = true;
+
+                const section = document.createElement('div');
+                section.className = 'lb-game-section';
+                section.innerHTML = `
+                    <div class="lb-game-title">${GAME_NAMES[game] || game}</div>
+                    <table class="lb-game-table">
+                        <thead>
+                            <tr>
+                                <th class="lb-rank">#</th>
+                                <th class="lb-model">Model</th>
+                                <th class="lb-w">W</th>
+                                <th class="lb-l">L</th>
+                                <th class="lb-t">T</th>
+                                <th class="lb-winrate">WR%</th>
+                                <th class="lb-games">Games</th>
+                                <th class="lb-tokens">Tokens</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                `;
+                const tbody = section.querySelector('tbody');
+                data.ranked.forEach((r, i) => {
+                    const tr = document.createElement('tr');
+                    if (i === 0) tr.classList.add('lb-first');
+                    const pct = Math.round(r.winRate * 100) + '%';
+                    tr.innerHTML = `<td class="lb-rank">${i + 1}</td><td class="lb-model">${r.model}</td><td class="lb-w">${r.wins}</td><td class="lb-l">${r.losses}</td><td class="lb-t">${r.ties}</td><td class="lb-winrate">${pct}</td><td class="lb-games">${r.games}</td><td class="lb-tokens">${formatTokens(r.tokens)}</td>`;
+                    tbody.appendChild(tr);
+                });
+                container.appendChild(section);
+            }
+
+            if (!hasAnyData) {
+                container.innerHTML = '<p class="panel-empty">No matches played yet. Start a match to see the leaderboard!</p>';
+            }
         }
 
         window.renderMatchHistory = async function renderMatchHistory() {
