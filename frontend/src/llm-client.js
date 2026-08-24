@@ -78,6 +78,94 @@ export async function loadMatchHistory() {
 }
 
 /**
+ * Aggregates match history into a per-model leaderboard.
+ * Winner field is "A" | "B" | "TIE". Mirror matches (same model both sides) are skipped for W/L.
+ *
+ * @param {Array} matches
+ * @returns {Array<{model: string, wins: number, losses: number, ties: number, games: number, tokens: number, byGame: Object}>}
+ */
+export function computeLeaderboard(matches) {
+    const stats = new Map();
+
+    function ensure(model) {
+        if (!stats.has(model)) {
+            stats.set(model, {
+                model,
+                wins: 0,
+                losses: 0,
+                ties: 0,
+                games: 0,
+                tokens: 0,
+                byGame: {},
+            });
+        }
+        return stats.get(model);
+    }
+
+    function ensureGame(entry, game) {
+        if (!entry.byGame[game]) entry.byGame[game] = { wins: 0, losses: 0, ties: 0 };
+        return entry.byGame[game];
+    }
+
+    for (const m of matches || []) {
+        const modelA = (m.modelA || '').trim() || '?';
+        const modelB = (m.modelB || '').trim() || '?';
+        const game = m.game || 'unknown';
+        const tokens = Number(m.tokensBurned) || 0;
+        const winner = String(m.winner || '').toUpperCase();
+
+        // Mirror match: same model both sides — count tokens only, skip W/L
+        if (modelA === modelB) {
+            const entry = ensure(modelA);
+            entry.tokens += tokens;
+            continue;
+        }
+
+        const a = ensure(modelA);
+        const b = ensure(modelB);
+        a.games += 1;
+        b.games += 1;
+        a.tokens += Math.round(tokens / 2);
+        b.tokens += Math.round(tokens / 2);
+
+        const ga = ensureGame(a, game);
+        const gb = ensureGame(b, game);
+
+        if (winner === 'TIE' || winner === 'DRAW') {
+            a.ties += 1;
+            b.ties += 1;
+            ga.ties += 1;
+            gb.ties += 1;
+        } else if (winner === 'A') {
+            a.wins += 1;
+            b.losses += 1;
+            ga.wins += 1;
+            gb.losses += 1;
+        } else if (winner === 'B') {
+            b.wins += 1;
+            a.losses += 1;
+            gb.wins += 1;
+            ga.losses += 1;
+        }
+    }
+
+    return Array.from(stats.values())
+        .map(e => {
+            const decided = e.wins + e.losses;
+            return {
+                ...e,
+                winRate: decided > 0 ? e.wins / decided : 0,
+            };
+        })
+        .sort((x, y) => {
+            if (y.wins !== x.wins) return y.wins - x.wins;
+            if (y.winRate !== x.winRate) return y.winRate - x.winRate;
+            if (y.games !== x.games) return y.games - x.games;
+            return x.model.localeCompare(y.model);
+        });
+}
+
+/**
  * Parses an LLM response string to extract direction and comment.
  * LLMs are unreliable at JSON, so we try multiple strategies.
  *

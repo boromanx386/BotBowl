@@ -199,6 +199,33 @@
         </div>
     </div>
 
+    <!-- LEADERBOARD -->
+    <div id="leaderboard-panel">
+        <div id="leaderboard-header">
+            <span>🏆 Leaderboard</span>
+            <span id="leaderboard-hint">from match history</span>
+        </div>
+        <div id="leaderboard-body" style="display:none;">
+            <table id="leaderboard-table">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Model</th>
+                        <th>W</th>
+                        <th>L</th>
+                        <th>T</th>
+                        <th>Win%</th>
+                        <th>Games</th>
+                        <th>Tokens</th>
+                        <th>By game</th>
+                    </tr>
+                </thead>
+                <tbody id="leaderboard-tbody"></tbody>
+            </table>
+            <p id="leaderboard-empty" class="panel-empty" style="display:none;">No ranked matches yet — play two different models.</p>
+        </div>
+    </div>
+
     <!-- MATCH HISTORY -->
     <div id="history-panel">
         <div id="history-header">
@@ -225,7 +252,7 @@
         import { startMatch as pongStart, pauseMatch as pongPause, resumeMatch as pongResume, resetMatch as pongReset, newMatch as pongNew, setPreset as pongSetPreset } from './src/game-engine.js';
         import { startMatch as tttStart, pauseMatch as tttPause, resumeMatch as tttResume, resetMatch as tttReset, newMatch as tttNew, setPreset as tttSetPreset } from './src/tictactoe-engine.js';
         import { startMatch as bsStart, pauseMatch as bsPause, resumeMatch as bsResume, resetMatch as bsReset, newMatch as bsNew, setPreset as bsSetPreset } from './src/battleship-engine.js';
-        import { saveConfig, loadConfig, loadMatchHistory } from './src/llm-client.js';
+        import { saveConfig, loadConfig, loadMatchHistory, computeLeaderboard } from './src/llm-client.js';
 
         // --- Current game state ---
         let currentGame = 'pong';
@@ -341,7 +368,43 @@
             console.log('🏓 BotBowl loaded (no saved config or Tauri unavailable).');
         })();
 
-        // --- Match history ---
+        // --- Match history + leaderboard ---
+        const GAME_LABELS = { pong: '🏓', tictactoe: '❌⭕', battleship: '🚢' };
+
+        function formatTokens(n) {
+            if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M';
+            if (n >= 1_000) return (n / 1_000).toFixed(1) + 'k';
+            return String(n);
+        }
+
+        function formatByGame(byGame) {
+            return Object.entries(byGame || {})
+                .map(([g, s]) => `${GAME_LABELS[g] || g} ${s.wins}-${s.losses}${s.ties ? `-${s.ties}` : ''}`)
+                .join('  ');
+        }
+
+        function renderLeaderboardFrom(matches) {
+            const rows = computeLeaderboard(matches);
+            const tbody = document.getElementById('leaderboard-tbody');
+            const empty = document.getElementById('leaderboard-empty');
+            const table = document.getElementById('leaderboard-table');
+            tbody.innerHTML = '';
+
+            const ranked = rows.filter(r => r.games > 0);
+            ranked.forEach((r, i) => {
+                const tr = document.createElement('tr');
+                if (i === 0) tr.classList.add('lb-first');
+                const pct = r.games > 0 ? Math.round(r.winRate * 100) + '%' : '—';
+                tr.innerHTML = `<td>${i + 1}</td><td class="lb-model">${r.model}</td><td>${r.wins}</td><td>${r.losses}</td><td>${r.ties}</td><td>${pct}</td><td>${r.games}</td><td>${formatTokens(r.tokens)}</td><td class="lb-bygame">${formatByGame(r.byGame)}</td>`;
+                tbody.appendChild(tr);
+            });
+
+            const hasData = ranked.length > 0;
+            table.style.display = hasData ? 'table' : 'none';
+            empty.style.display = hasData ? 'none' : 'block';
+            document.getElementById('leaderboard-body').style.display = matches.length ? 'block' : 'none';
+        }
+
         window.renderMatchHistory = async function renderMatchHistory() {
             const matches = await loadMatchHistory();
             const tbody = document.getElementById('history-tbody');
@@ -357,7 +420,13 @@
                 tbody.appendChild(tr);
             });
             document.getElementById('history-body').style.display = matches.length ? 'block' : 'none';
+            renderLeaderboardFrom(matches);
         }
+
+        document.getElementById('leaderboard-header').addEventListener('click', () => {
+            const body = document.getElementById('leaderboard-body');
+            body.style.display = body.style.display === 'none' ? 'block' : 'none';
+        });
 
         document.getElementById('history-header').addEventListener('click', (e) => {
             if (e.target.id === 'btn-clear-history') return;
