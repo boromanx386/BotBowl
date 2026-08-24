@@ -79,7 +79,7 @@ export function addChatMessage(type, message, move) {
 /** Updates the token counter display */
 export function updateTokenCounter(total) {
     const el = document.getElementById('token-counter');
-    if (el) el.textContent = `🔥 ~${total.toLocaleString()} tokens burned`;
+    if (el) el.textContent = `🔥 ~${total.toLocaleString()} tokens spent`;
 }
 
 /** Updates status dots for both players */

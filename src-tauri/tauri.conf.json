@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "TokenBurner",
+  "productName": "BotBowl",
   "version": "0.1.0",
-  "identifier": "com.tokenburner.app",
+  "identifier": "com.botbowl.app",
   "build": {
     "frontendDist": "../frontend",
     "beforeDevCommand": "",
@@ -11,7 +11,7 @@
   "app": {
     "windows": [
       {
-        "title": "TokenBurner — LLM Arena",
+        "title": "BotBowl — LLM Arena",
         "width": 1280,
         "height": 800,
         "resizable": true,

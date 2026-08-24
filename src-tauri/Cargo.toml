@@ -1,12 +1,12 @@
 [package]
-name = "tokenburner"
+name = "botbowl"
 version = "0.1.0"
 description = "LLM Arena — watch LLMs play Pong and argue"
 authors = ["Boroman"]
 edition = "2021"
 
 [lib]
-name = "tokenburner_lib"
+name = "botbowl_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
