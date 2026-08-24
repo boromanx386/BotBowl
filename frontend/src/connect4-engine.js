@@ -7,7 +7,7 @@
 //
 //   JSON: {"column": 0-6, "comment": "trash talk"}
 
-import { llmChat, parseConnect4Response, saveMatchHistory } from './llm-client.js';
+import { llmChat, parseConnect4Response, saveMatchHistory, readOpenRouterRouting, openRouterOptsFromConfig } from './llm-client.js';
 import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels } from './chat.js';
 
 const ROWS = 6;
@@ -73,6 +73,7 @@ function readConfigFromDOM() {
         strategyHints: document.getElementById('c4-strategy-hints')?.checked !== false,
         maxRetries: 3,
         timeoutMs: 30000,
+        ...readOpenRouterRouting(),
     };
 }
 
@@ -397,7 +398,7 @@ async function callLLM(player) {
     updateTokenCounter(totalTokensBurned);
 
     try {
-        const content = await llmChat(endpoint, apiKey, model, messages);
+        const content = await llmChat(endpoint, apiKey, model, messages, openRouterOptsFromConfig(config, player));
         const outputTokens = Math.ceil(content.length / 4);
         totalTokensBurned += outputTokens;
         updateTokenCounter(totalTokensBurned);

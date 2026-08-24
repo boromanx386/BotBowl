@@ -9,7 +9,7 @@
 // Trash talk still works: each player sees the opponent's comments from
 // the *previous* tick (already recorded in chat history).
 
-import { llmChat, parseLLMResponse, saveMatchHistory } from './llm-client.js';
+import { llmChat, parseLLMResponse, saveMatchHistory, readOpenRouterRouting, openRouterOptsFromConfig } from './llm-client.js';
 import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels } from './chat.js';
 
 // --- State ---
@@ -61,6 +61,7 @@ function readConfigFromDOM() {
         maxScore: parseInt(document.getElementById('max-score').value) || 5,
         tickRate: parseInt(document.getElementById('tick-rate').value) || 600,
         ballSpeed: parseFloat(document.getElementById('ball-speed').value) || 4,
+        ...readOpenRouterRouting(),
     };
 }
 
@@ -498,7 +499,7 @@ async function callLLM(player) {
     try {
         const endpoint = player === 'a' ? config.endpointA : config.endpointB;
         const apiKey = player === 'a' ? config.apiKeyA : config.apiKeyB;
-        const content = await llmChat(endpoint, apiKey, model, messages);
+        const content = await llmChat(endpoint, apiKey, model, messages, openRouterOptsFromConfig(config, player));
 
         // Estimate output tokens
         const outputTokens = Math.ceil(content.length / 4);

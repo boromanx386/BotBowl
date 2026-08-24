@@ -11,7 +11,7 @@
 //
 // Ships: one length-3 and two length-2 (total 7 cells).
 
-import { llmChat, parseBattleshipResponse, saveMatchHistory } from './llm-client.js';
+import { llmChat, parseBattleshipResponse, saveMatchHistory, readOpenRouterRouting, openRouterOptsFromConfig } from './llm-client.js';
 import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels } from './chat.js';
 
 // --- Constants ---
@@ -311,7 +311,7 @@ async function callLLM(player) {
     updateTokenCounter(totalTokensBurned);
 
     try {
-        const content = await llmChat(endpoint, apiKey, model, messages);
+        const content = await llmChat(endpoint, apiKey, model, messages, openRouterOptsFromConfig(config, player));
         const outputTokens = Math.ceil(content.length / 4);
         totalTokensBurned += outputTokens;
         updateTokenCounter(totalTokensBurned);
@@ -561,6 +561,7 @@ function readConfigFromDOM() {
         strategyHints: document.getElementById('bs-strategy-hints')?.checked ?? true,
         maxRetries: 3,
         timeoutMs: 30000,
+        ...readOpenRouterRouting(),
     };
 }
 

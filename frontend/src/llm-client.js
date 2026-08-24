@@ -22,16 +22,57 @@ function getInvoke() {
  * @param {string} apiKey - API key (sent as Bearer token by Rust)
  * @param {string} model - Model name
  * @param {Array} messages - Array of {role, content} message objects
+ * @param {object} [opts] - Optional OpenRouter routing
+ * @param {string} [opts.openrouterProvider] - Comma-separated provider slugs for OpenRouter `provider.order`
+ * @param {boolean} [opts.openrouterAllowFallbacks] - OpenRouter `provider.allow_fallbacks`
  * @returns {Promise<string>} The response content string
  */
-export async function llmChat(endpoint, apiKey, model, messages) {
+export async function llmChat(endpoint, apiKey, model, messages, opts = {}) {
     const invoke = getInvoke();
+    const provider = (opts.openrouterProvider || '').trim();
     return await invoke('llm_chat', {
         endpoint,
         apiKey,
         model,
         messages,
+        openrouterProvider: provider || null,
+        openrouterAllowFallbacks: provider ? (opts.openrouterAllowFallbacks ?? false) : null,
     });
+}
+
+/** OpenRouter provider slug + fallback flag from match config for one player. */
+export function openRouterOptsFromConfig(config, player) {
+    const suffix = player === 'a' ? 'A' : 'B';
+    return {
+        openrouterProvider: config[`openrouterProvider${suffix}`] || '',
+        openrouterAllowFallbacks: config[`openrouterAllowFallbacks${suffix}`] ?? false,
+    };
+}
+
+/** Shared OpenRouter routing fields from setup DOM (spread into readConfigFromDOM). */
+export function readOpenRouterRouting() {
+    return {
+        openrouterProviderA: document.getElementById('or-provider-a')?.value.trim() || '',
+        openrouterProviderB: document.getElementById('or-provider-b')?.value.trim() || '',
+        openrouterAllowFallbacksA: document.getElementById('or-fallbacks-a')?.checked ?? false,
+        openrouterAllowFallbacksB: document.getElementById('or-fallbacks-b')?.checked ?? false,
+    };
+}
+
+/**
+ * Fetch OpenRouter upstream providers for a model (author/slug).
+ * @returns {Promise<Array<{tag: string, name: string, pricing?: object}>>}
+ */
+export async function fetchOpenRouterProviders(model, apiKey) {
+    const invoke = getInvoke();
+    const raw = await invoke('openrouter_endpoints', { model, apiKey });
+    const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    const endpoints = data?.data?.endpoints || data?.endpoints || [];
+    return endpoints.map(ep => ({
+        tag: ep.tag || ep.provider_name || '',
+        name: ep.provider_name || ep.name || ep.tag || '',
+        pricing: ep.pricing,
+    })).filter(ep => ep.tag);
 }
 
 /**

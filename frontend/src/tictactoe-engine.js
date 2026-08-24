@@ -10,7 +10,7 @@
 //
 // Multiple games can be played (best-of series).
 
-import { llmChat, parseTTTResponse, saveMatchHistory } from './llm-client.js';
+import { llmChat, parseTTTResponse, saveMatchHistory, readOpenRouterRouting, openRouterOptsFromConfig } from './llm-client.js';
 import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels } from './chat.js';
 
 // --- State ---
@@ -71,6 +71,7 @@ function readConfigFromDOM() {
         tickRate: parseInt(document.getElementById('ttt-tick-rate')?.value) || 1000,
         maxRetries: 3,
         timeoutMs: 30000,
+        ...readOpenRouterRouting(),
     };
 }
 
@@ -186,7 +187,7 @@ async function callLLM(player) {
     updateTokenCounter(totalTokensBurned);
 
     try {
-        const content = await llmChat(endpoint, apiKey, model, messages);
+        const content = await llmChat(endpoint, apiKey, model, messages, openRouterOptsFromConfig(config, player));
         const outputTokens = Math.ceil(content.length / 4);
         totalTokensBurned += outputTokens;
         updateTokenCounter(totalTokensBurned);

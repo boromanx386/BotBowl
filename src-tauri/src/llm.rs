@@ -8,20 +8,39 @@ pub async fn llm_chat(
     api_key: String,
     model: String,
     messages: Vec<Value>,
+    openrouter_provider: Option<String>,
+    openrouter_allow_fallbacks: Option<bool>,
 ) -> Result<String, String> {
     // Build the URL: {endpoint}/chat/completions
     // Strip trailing slash from endpoint to avoid double slash
     let base = endpoint.trim_end_matches('/');
     let url = format!("{}/chat/completions", base);
 
-    // NOTE: some reasoning models (OpenRouter) fill response_format/reasoning first.
-    // request_body is built with max_tokens high enough to also get the final answer.
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "model": model,
         "messages": messages,
         "temperature": 0.8,
         "max_tokens": 400,
     });
+
+    // OpenRouter: route to specific upstream provider(s) via provider.order
+    // https://openrouter.ai/docs/guides/routing/provider-selection
+    if base.contains("openrouter.ai") {
+        if let Some(ref prov) = openrouter_provider {
+            let slugs: Vec<String> = prov
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !slugs.is_empty() {
+                let allow = openrouter_allow_fallbacks.unwrap_or(false);
+                body["provider"] = serde_json::json!({
+                    "order": slugs,
+                    "allow_fallbacks": allow,
+                });
+            }
+        }
+    }
 
     let client = reqwest::Client::new();
     let mut req = client
@@ -138,4 +157,45 @@ pub async fn llm_chat(
         };
         format!("No usable content in response: {}", snippet)
     })
+}
+
+/// List OpenRouter upstream providers (endpoints) for a model.
+/// GET /api/v1/models/{author}/{slug}/endpoints
+#[tauri::command]
+pub async fn openrouter_endpoints(model: String, api_key: String) -> Result<String, String> {
+    let model = model.trim();
+    let parts: Vec<&str> = model.splitn(2, '/').collect();
+    if parts.len() != 2 || parts[0].is_empty() || parts[1].is_empty() {
+        return Err(
+            "Model must be author/slug (e.g. anthropic/claude-sonnet-4)".into(),
+        );
+    }
+
+    let url = format!(
+        "https://openrouter.ai/api/v1/models/{}/{}/endpoints",
+        parts[0], parts[1]
+    );
+
+    let client = reqwest::Client::new();
+    let mut req = client.get(&url).header("Content-Type", "application/json");
+    if !api_key.is_empty() {
+        req = req.header("Authorization", format!("Bearer {}", api_key));
+    }
+
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("Request failed: {}", e))?;
+
+    let status = resp.status();
+    let text = resp
+        .text()
+        .await
+        .map_err(|e| format!("Failed to read response: {}", e))?;
+
+    if !status.is_success() {
+        return Err(format!("HTTP {}: {}", status, text));
+    }
+
+    Ok(text)
 }

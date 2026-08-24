@@ -24,6 +24,9 @@
         <div class="setup-row">
             <!-- Player A -->
             <div class="setup-group player-a-border">
+                <label>Player A — Provider</label>
+                <div class="provider-row" id="provider-row-a"></div>
+
                 <label>Player A — Endpoint</label>
                 <input type="text" id="endpoint-a" value="https://opencode.ai/zen/go/v1" placeholder="https://opencode.ai/zen/go/v1 or http://localhost:11434/v1">
 
@@ -32,6 +35,20 @@
 
                 <label>Player A — Model</label>
                 <input type="text" id="model-a" value="deepseek-v4-flash" placeholder="model name">
+                <div class="model-row" id="model-row-a"></div>
+
+                <div class="or-routing-wrap" id="or-routing-a" hidden>
+                    <label>OpenRouter — Route provider (slug)</label>
+                    <div class="or-provider-row">
+                        <input type="text" id="or-provider-a" placeholder="e.g. deepinfra — comma-separated for priority order">
+                        <button type="button" class="or-fetch-btn" id="or-fetch-a" title="List providers for current model">↻ List</button>
+                    </div>
+                    <div class="or-provider-chips" id="or-provider-chips-a"></div>
+                    <label class="or-fallback-label">
+                        <input type="checkbox" id="or-fallbacks-a">
+                        Allow fallbacks if provider unavailable
+                    </label>
+                </div>
 
                 <label>Player A — Personality (system prompt)</label>
                 <textarea id="prompt-a">You are Player A (LEFT paddle) in Pong. Move UP/DOWN only. Prefer "stay" when aligned with the intercept target. Your direction is held until the next tick — do NOT spam up/down or you hit the wall. Competitive trash talk, max 2 sentences. ONLY JSON: {"direction":"up"|"down"|"stay","comment":"trash talk"}</textarea>
@@ -47,6 +64,9 @@
 
             <!-- Player B -->
             <div class="setup-group player-b-border">
+                <label>Player B — Provider</label>
+                <div class="provider-row" id="provider-row-b"></div>
+
                 <label>Player B — Endpoint</label>
                 <input type="text" id="endpoint-b" value="https://opencode.ai/zen/go/v1" placeholder="https://opencode.ai/zen/go/v1 or http://localhost:11434/v1">
 
@@ -55,6 +75,20 @@
 
                 <label>Player B — Model</label>
                 <input type="text" id="model-b" value="deepseek-v4-flash" placeholder="model name">
+                <div class="model-row" id="model-row-b"></div>
+
+                <div class="or-routing-wrap" id="or-routing-b" hidden>
+                    <label>OpenRouter — Route provider (slug)</label>
+                    <div class="or-provider-row">
+                        <input type="text" id="or-provider-b" placeholder="e.g. deepinfra — comma-separated for priority order">
+                        <button type="button" class="or-fetch-btn" id="or-fetch-b" title="List providers for current model">↻ List</button>
+                    </div>
+                    <div class="or-provider-chips" id="or-provider-chips-b"></div>
+                    <label class="or-fallback-label">
+                        <input type="checkbox" id="or-fallbacks-b">
+                        Allow fallbacks if provider unavailable
+                    </label>
+                </div>
 
                 <label>Player B — Personality (system prompt)</label>
                 <textarea id="prompt-b">You are Player B (RIGHT paddle) in Pong. Move UP/DOWN only. Prefer "stay" when aligned with the intercept target. Your direction is held until the next tick — do NOT spam up/down or you hit the wall. Calm trash talk, max 2 sentences. ONLY JSON: {"direction":"up"|"down"|"stay","comment":"trash talk"}</textarea>
@@ -282,6 +316,7 @@
         import { startMatch as bsStart, pauseMatch as bsPause, resumeMatch as bsResume, resetMatch as bsReset, newMatch as bsNew, setPreset as bsSetPreset } from './src/battleship-engine.js';
         import { startMatch as c4Start, pauseMatch as c4Pause, resumeMatch as c4Resume, resetMatch as c4Reset, newMatch as c4New, setPreset as c4SetPreset } from './src/connect4-engine.js';
         import { saveConfig, loadConfig, loadMatchHistory, computeLeaderboard } from './src/llm-client.js';
+        import { initProviders, pinModelsFromSetup } from './src/providers.js';
 
         // --- Current game state ---
         let currentGame = 'pong';
@@ -399,11 +434,13 @@
         (async () => {
             for (let attempt = 0; attempt < 10; attempt++) {
                 if (await loadAllConfig()) {
+                    await initProviders();
                     renderMatchHistory();
                     return;
                 }
                 await new Promise(r => setTimeout(r, 200));
             }
+            await initProviders();
             console.log('🏓 BotBowl loaded (no saved config or Tauri unavailable).');
         })();
 
@@ -578,7 +615,10 @@
         ['btn-start', 'ttt-btn-start'].forEach(btnId => {
             const btn = document.getElementById(btnId);
             if (btn) {
-                btn.addEventListener('click', () => saveAllConfig(), { capture: true });
+                btn.addEventListener('click', () => {
+                    saveAllConfig();
+                    pinModelsFromSetup();
+                }, { capture: true });
             }
         });
     </script>
