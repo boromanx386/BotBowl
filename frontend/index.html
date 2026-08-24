@@ -16,6 +16,7 @@
         <button class="game-tab active" data-game="pong">🏓 Pong</button>
         <button class="game-tab" data-game="tictactoe">❌⭕ Tic-Tac-Toe</button>
         <button class="game-tab" data-game="battleship">🚢 Battleship</button>
+        <button class="game-tab" data-game="connect4">🔴🟡 Connect 4</button>
     </div>
 
     <!-- SETUP PANEL -->
@@ -108,6 +109,22 @@
             </div>
         </div>
 
+        <!-- CONNECT4-SPECIFIC OPTIONS -->
+        <div class="setup-row" id="connect4-options" style="display:none;">
+            <div class="setup-group" style="max-width: 120px;">
+                <label>Best Of</label>
+                <input type="number" id="c4-best-of" value="3" min="1" max="9" step="2">
+            </div>
+            <div class="setup-group" style="max-width: 120px;">
+                <label>Tick Rate (ms)</label>
+                <input type="number" id="c4-tick-rate" value="1200" min="500" max="5000" step="100">
+            </div>
+            <div class="setup-group" style="flex-direction: row; align-items: center; gap: 8px; max-width: none;">
+                <input type="checkbox" id="c4-strategy-hints" checked>
+                <label for="c4-strategy-hints" style="margin: 0; cursor: pointer;">🧠 Strategy hints (win/block/setup)</label>
+            </div>
+        </div>
+
         <button id="btn-start">▶ Start Match</button>
     </div>
 
@@ -186,6 +203,33 @@
             </div>
         </div>
 
+        <!-- CONNECT 4 GAME -->
+        <div id="connect4-game-container" class="game-container" style="display:none;">
+            <div id="scoreboard">
+                <span class="score-a" id="c4-score-a">0</span>
+                <span class="player-model" id="player-model-a"></span>
+                <span style="color:var(--color-text-secondary); font-size:0.9rem;" id="c4-match-status">G1/3</span>
+                <span class="score-b" id="c4-score-b">0</span>
+                <span class="player-model" id="player-model-b"></span>
+            </div>
+            <div id="c4-col-headers">
+                <div class="c4-col-hdr" id="c4-col-0">0</div>
+                <div class="c4-col-hdr" id="c4-col-1">1</div>
+                <div class="c4-col-hdr" id="c4-col-2">2</div>
+                <div class="c4-col-hdr" id="c4-col-3">3</div>
+                <div class="c4-col-hdr" id="c4-col-4">4</div>
+                <div class="c4-col-hdr" id="c4-col-5">5</div>
+                <div class="c4-col-hdr" id="c4-col-6">6</div>
+            </div>
+            <div id="c4-board"></div>
+            <div id="game-controls">
+                <button class="game-btn c4-btn" id="c4-btn-pause">⏸ Pause</button>
+                <button class="game-btn c4-btn" id="c4-btn-resume">▶ Resume</button>
+                <button class="game-btn c4-btn" id="c4-btn-reset">↻ Reset</button>
+                <button class="game-btn c4-btn" id="c4-btn-new">⚙ New Setup</button>
+            </div>
+        </div>
+
         <div id="chat-panel">
             <div id="chat-header">
                 <span>💬 Trash Talk</span>
@@ -252,11 +296,26 @@
         import { startMatch as pongStart, pauseMatch as pongPause, resumeMatch as pongResume, resetMatch as pongReset, newMatch as pongNew, setPreset as pongSetPreset } from './src/game-engine.js';
         import { startMatch as tttStart, pauseMatch as tttPause, resumeMatch as tttResume, resetMatch as tttReset, newMatch as tttNew, setPreset as tttSetPreset } from './src/tictactoe-engine.js';
         import { startMatch as bsStart, pauseMatch as bsPause, resumeMatch as bsResume, resetMatch as bsReset, newMatch as bsNew, setPreset as bsSetPreset } from './src/battleship-engine.js';
+        import { startMatch as c4Start, pauseMatch as c4Pause, resumeMatch as c4Resume, resetMatch as c4Reset, newMatch as c4New, setPreset as c4SetPreset } from './src/connect4-engine.js';
         import { saveConfig, loadConfig, loadMatchHistory, computeLeaderboard } from './src/llm-client.js';
 
         // --- Current game state ---
         let currentGame = 'pong';
         let currentEngine = { start: pongStart, pause: pongPause, resume: pongResume, reset: pongReset, new: pongNew, setPreset: pongSetPreset };
+
+        const OPTION_IDS = ['pong-options', 'ttt-options', 'battleship-options', 'connect4-options'];
+        const ENGINES = {
+            pong: { start: pongStart, pause: pongPause, resume: pongResume, reset: pongReset, new: pongNew, setPreset: pongSetPreset },
+            tictactoe: { start: tttStart, pause: tttPause, resume: tttResume, reset: tttReset, new: tttNew, setPreset: tttSetPreset },
+            battleship: { start: bsStart, pause: bsPause, resume: bsResume, reset: bsReset, new: bsNew, setPreset: bsSetPreset },
+            connect4: { start: c4Start, pause: c4Pause, resume: c4Resume, reset: c4Reset, new: c4New, setPreset: c4SetPreset },
+        };
+        const OPTIONS_FOR = {
+            pong: 'pong-options',
+            tictactoe: 'ttt-options',
+            battleship: 'battleship-options',
+            connect4: 'connect4-options',
+        };
 
         // --- Tab switching ---
         document.querySelectorAll('.game-tab').forEach(tab => {
@@ -274,22 +333,13 @@
                     } catch (e) {}
                 }
 
-                if (currentGame === 'pong') {
-                    document.getElementById('pong-options').style.display = 'flex';
-                    document.getElementById('ttt-options').style.display = 'none';
-                    document.getElementById('battleship-options').style.display = 'none';
-                    currentEngine = { start: pongStart, pause: pongPause, resume: pongResume, reset: pongReset, new: pongNew, setPreset: pongSetPreset };
-                } else if (currentGame === 'battleship') {
-                    document.getElementById('pong-options').style.display = 'none';
-                    document.getElementById('ttt-options').style.display = 'none';
-                    document.getElementById('battleship-options').style.display = 'flex';
-                    currentEngine = { start: bsStart, pause: bsPause, resume: bsResume, reset: bsReset, new: bsNew, setPreset: bsSetPreset };
-                } else {
-                    document.getElementById('pong-options').style.display = 'none';
-                    document.getElementById('ttt-options').style.display = 'flex';
-                    document.getElementById('battleship-options').style.display = 'none';
-                    currentEngine = { start: tttStart, pause: tttPause, resume: tttResume, reset: tttReset, new: tttNew, setPreset: tttSetPreset };
-                }
+                OPTION_IDS.forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) el.style.display = 'none';
+                });
+                const optId = OPTIONS_FOR[currentGame];
+                if (optId) document.getElementById(optId).style.display = 'flex';
+                currentEngine = ENGINES[currentGame] || ENGINES.pong;
 
                 // Load saved prompts for the new game
                 if (prevGame !== currentGame) {
@@ -326,6 +376,11 @@
         document.getElementById('bs-btn-resume').addEventListener('click', () => currentEngine.resume());
         document.getElementById('bs-btn-reset').addEventListener('click', () => currentEngine.reset());
         document.getElementById('bs-btn-new').addEventListener('click', () => currentEngine.new());
+        // Connect 4 buttons
+        document.getElementById('c4-btn-pause').addEventListener('click', () => currentEngine.pause());
+        document.getElementById('c4-btn-resume').addEventListener('click', () => currentEngine.resume());
+        document.getElementById('c4-btn-reset').addEventListener('click', () => currentEngine.reset());
+        document.getElementById('c4-btn-new').addEventListener('click', () => currentEngine.new());
 
         // --- Wire up preset buttons ---
         document.querySelectorAll('.preset-btn').forEach(btn => {
@@ -335,7 +390,7 @@
         });
 
         // --- Load saved config on startup (with retry for Tauri readiness) ---
-        const CONFIG_KEYS = ['endpoint-a', 'apikey-a', 'endpoint-b', 'apikey-b', 'model-a', 'model-b', 'max-score', 'tick-rate', 'ball-speed', 'ttt-best-of', 'ttt-tick-rate', 'bs-tick-rate', 'bs-strategy-hints', 'pong-prompt-a', 'pong-prompt-b', 'ttt-prompt-a', 'ttt-prompt-b', 'battleship-prompt-a', 'battleship-prompt-b'];
+        const CONFIG_KEYS = ['endpoint-a', 'apikey-a', 'endpoint-b', 'apikey-b', 'model-a', 'model-b', 'max-score', 'tick-rate', 'ball-speed', 'ttt-best-of', 'ttt-tick-rate', 'bs-tick-rate', 'bs-strategy-hints', 'c4-best-of', 'c4-tick-rate', 'c4-strategy-hints', 'pong-prompt-a', 'pong-prompt-b', 'ttt-prompt-a', 'ttt-prompt-b', 'battleship-prompt-a', 'battleship-prompt-b', 'connect4-prompt-a', 'connect4-prompt-b'];
 
         async function loadAllConfig() {
             for (const key of CONFIG_KEYS) {
@@ -369,7 +424,8 @@
         })();
 
         // --- Match history + leaderboard ---
-        const GAME_LABELS = { pong: '🏓', tictactoe: '❌⭕', battleship: '🚢' };
+        const GAME_LABELS = { pong: '🏓', tictactoe: '❌⭕', battleship: '🚢', connect4: '🔴🟡' };
+        const GAME_NAMES = { pong: '🏓 Pong', tictactoe: '❌⭕ TTT', battleship: '🚢 Battleship', connect4: '🔴🟡 Connect 4' };
 
         function formatTokens(n) {
             if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M';
@@ -412,7 +468,7 @@
             matches.slice().reverse().forEach(m => {
                 const tr = document.createElement('tr');
                 const date = m.timestamp ? new Date(m.timestamp).toLocaleString() : '';
-                const game = m.game === 'pong' ? '🏓 Pong' : (m.game === 'tictactoe' ? '❌⭕ TTT' : (m.game === 'battleship' ? '🚢 Battleship' : m.game || ''));
+                const game = GAME_NAMES[m.game] || m.game || '';
                 const models = `${m.modelA || '?'} vs ${m.modelB || '?'}`;
                 const score = m.draws != null ? `${m.scoreA}-${m.scoreB} (${m.draws}D)` : `${m.scoreA}-${m.scoreB}`;
                 const winner = m.winner === 'TIE' ? '🤝 TIE' : `🏆 ${m.winner || ''}`;

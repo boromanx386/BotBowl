@@ -264,6 +264,67 @@ export function parseTTTResponse(content, board) {
 }
 
 /**
+ * Parses an LLM response for Connect 4 — extracts a column (0-6) and comment.
+ * Validates that the column is not full.
+ *
+ * @param {string} content - Raw LLM response
+ * @param {number[]} legalColumns - Columns that still have space
+ * @returns {{column: number|null, comment: string}}
+ */
+export function parseConnect4Response(content, legalColumns) {
+    const legal = new Set(legalColumns);
+
+    const accept = (col, comment) => {
+        const n = parseInt(col, 10);
+        if (!isNaN(n) && legal.has(n)) return { column: n, comment: comment || '' };
+        return null;
+    };
+
+    // Strategy 1: Direct JSON — {"column": N} or {"col": N} or {"move": N}
+    try {
+        const obj = JSON.parse(content);
+        for (const key of ['column', 'col', 'move']) {
+            if (obj[key] !== undefined && obj[key] !== null) {
+                const hit = accept(obj[key], obj.comment || '');
+                if (hit) return hit;
+            }
+        }
+    } catch (e) { /* not pure JSON */ }
+
+    // Strategy 2: Extract JSON object from text
+    const jsonMatch = content.match(/\{[\s\S]*?\}/);
+    if (jsonMatch) {
+        try {
+            const obj = JSON.parse(jsonMatch[0]);
+            for (const key of ['column', 'col', 'move']) {
+                if (obj[key] !== undefined && obj[key] !== null) {
+                    const hit = accept(obj[key], obj.comment || '');
+                    if (hit) return hit;
+                }
+            }
+        } catch (e) { /* extraction failed */ }
+    }
+
+    // Strategy 3: Keyword — "column 3" / "col: 2" / "drop in 4"
+    const kwMatch = content.match(/(?:column|col|drop|play|move)["\s:=#-]*([0-6])/i);
+    if (kwMatch) {
+        const hit = accept(kwMatch[1], content.substring(0, 100));
+        if (hit) return hit;
+    }
+
+    // Strategy 4: First standalone digit 0-6 that is legal
+    const allNumbers = content.match(/\b([0-6])\b/g);
+    if (allNumbers) {
+        for (const n of allNumbers) {
+            const hit = accept(n, content.substring(0, 100));
+            if (hit) return hit;
+        }
+    }
+
+    return { column: null, comment: content.substring(0, 100) };
+}
+
+/**
  * Parses an LLM response for Battleship — extracts a shot coordinate (A1-E5)
  * and comment. Validates that the coordinate is a valid, not-yet-shot cell.
  *

@@ -419,6 +419,7 @@ export function startMatch() {
     document.getElementById('pong-game-container').style.display = 'none';
     document.getElementById('ttt-game-container').style.display = 'flex';
     document.getElementById('battleship-game-container').style.display = 'none';
+    document.getElementById('connect4-game-container').style.display = 'none';
 
     document.getElementById('chat-log').innerHTML = '';
     updateTokenCounter(0);

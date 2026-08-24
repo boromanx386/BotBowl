@@ -277,6 +277,8 @@ h1 {
    =================================================================== */
 #game-tabs {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: var(--spacing-xs);
     padding: 4px;
     background: var(--color-bg-secondary);
@@ -356,6 +358,69 @@ h1 {
 
 .ttt-gameover .ttt-cell { opacity: 0.6; }
 .ttt-gameover .ttt-winner { opacity: 1; }
+
+/* ===================================================================
+   CONNECT FOUR BOARD
+   =================================================================== */
+#c4-col-headers {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 4px;
+    width: 100%;
+    max-width: 420px;
+    margin-bottom: 4px;
+}
+
+.c4-col-hdr {
+    text-align: center;
+    font-size: 0.7rem;
+    color: var(--color-text-secondary);
+    letter-spacing: 0.05em;
+}
+
+.c4-col-hdr.c4-col-full {
+    color: #ff5252;
+    opacity: 0.5;
+    text-decoration: line-through;
+}
+
+#c4-board {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    grid-template-rows: repeat(6, 1fr);
+    gap: 4px;
+    width: 100%;
+    max-width: 420px;
+    aspect-ratio: 7 / 6;
+    background: #1a2744;
+    border: 2px solid var(--color-border);
+    border-radius: var(--border-radius);
+    padding: 8px;
+}
+
+.c4-cell {
+    background: var(--color-bg-primary);
+    border-radius: 50%;
+    aspect-ratio: 1;
+    transition: background var(--transition-speed), box-shadow var(--transition-speed);
+}
+
+.c4-r {
+    background: var(--color-accent-player-a);
+    box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.25);
+}
+
+.c4-y {
+    background: var(--color-accent-player-b);
+    box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.25);
+}
+
+.c4-winner {
+    box-shadow: 0 0 0 3px var(--color-ball), inset 0 -3px 0 rgba(0, 0, 0, 0.25);
+}
+
+.c4-gameover .c4-cell { opacity: 0.55; }
+.c4-gameover .c4-winner { opacity: 1; }
 
 /* ===================================================================
    BATTLESHIP BOARD
