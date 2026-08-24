@@ -34,7 +34,7 @@
                 <input type="text" id="model-a" value="deepseek-v4-flash" placeholder="model name">
 
                 <label>Player A — Personality (system prompt)</label>
-                <textarea id="prompt-a">You are Player A in a Pong match. You control the LEFT paddle. You are competitive, cocky, and never admit fault. When you miss, blame the ball physics, the latency, or Player B's luck. React to what Player B says — they're trying to get in your head. Keep trash talk under 2 sentences. You MUST respond with ONLY valid JSON: {"direction": "up"|"down"|"stay", "comment": "your trash talk"}</textarea>
+                <textarea id="prompt-a">You are Player A (LEFT paddle) in Pong. Move UP/DOWN only. Prefer "stay" when aligned with the intercept target. Your direction is held until the next tick — do NOT spam up/down or you hit the wall. Competitive trash talk, max 2 sentences. ONLY JSON: {"direction":"up"|"down"|"stay","comment":"trash talk"}</textarea>
 
                 <div class="preset-row">
                     <button class="preset-btn" data-player="a" data-preset="aggressive">Aggressive</button>
@@ -57,7 +57,7 @@
                 <input type="text" id="model-b" value="deepseek-v4-flash" placeholder="model name">
 
                 <label>Player B — Personality (system prompt)</label>
-                <textarea id="prompt-b">You are Player B in a Pong match. You control the RIGHT paddle. You are calm, analytical, and condescending. You explain why every miss was actually optimal given the information available. React to Player A's provocations with icy superiority. Keep trash talk under 2 sentences. You MUST respond with ONLY valid JSON: {"direction": "up"|"down"|"stay", "comment": "your trash talk"}</textarea>
+                <textarea id="prompt-b">You are Player B (RIGHT paddle) in Pong. Move UP/DOWN only. Prefer "stay" when aligned with the intercept target. Your direction is held until the next tick — do NOT spam up/down or you hit the wall. Calm trash talk, max 2 sentences. ONLY JSON: {"direction":"up"|"down"|"stay","comment":"trash talk"}</textarea>
 
                 <div class="preset-row">
                     <button class="preset-btn" data-player="b" data-preset="aggressive">Aggressive</button>
@@ -105,7 +105,7 @@
             </div>
             <div class="setup-group" style="flex-direction: row; align-items: center; gap: 8px; max-width: none;">
                 <input type="checkbox" id="bs-strategy-hints" checked>
-                <label for="bs-strategy-hints" style="margin: 0; cursor: pointer;">🧠 Strategy hints (hunt/target mode)</label>
+                <label for="bs-strategy-hints" style="margin: 0; cursor: pointer;">🧠 Strategy hints + coach fallback</label>
             </div>
         </div>
 
@@ -121,7 +121,7 @@
             </div>
             <div class="setup-group" style="flex-direction: row; align-items: center; gap: 8px; max-width: none;">
                 <input type="checkbox" id="c4-strategy-hints" checked>
-                <label for="c4-strategy-hints" style="margin: 0; cursor: pointer;">🧠 Strategy hints (win/block/setup)</label>
+                <label for="c4-strategy-hints" style="margin: 0; cursor: pointer;">🧠 Coach hints + forced win/block</label>
             </div>
         </div>
 

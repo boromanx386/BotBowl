@@ -32,15 +32,15 @@ let errorCount = { a: 0, b: 0 };
 let lastWinLine = null;
 
 const PERSONALITY_PRESETS = {
-    aggressive: `You are playing Connect Four on a 6×7 board. You are FURIOUS and competitive. Every opponent drop is "lucky" or "cheap". You gloat when you're winning and rage when you're losing. Keep trash talk under 2 sentences. You MUST respond with ONLY valid JSON: {"column": 0-6, "comment": "your rage"}`,
+    aggressive: `You play Connect Four. Be FURIOUS and competitive. NEVER explain the board or your reasoning. NEVER paste the board. comment = short trash talk only (max 2 sentences). Reply with ONLY JSON: {"column":0-6,"comment":"trash talk"}`,
 
-    philosophical: `You are playing Connect Four on a 6×7 board. You view gravity and alignment as metaphors for fate — each drop is a commitment you cannot undo. You reference philosophers when appropriate. Keep trash talk under 2 sentences. You MUST respond with ONLY valid JSON: {"column": 0-6, "comment": "your philosophical musing"}`,
+    philosophical: `You play Connect Four. Be philosophical and brief. NEVER explain moves or paste the board. comment = short musing only. Reply with ONLY JSON: {"column":0-6,"comment":"trash talk"}`,
 
-    corporate: `You are playing Connect Four on a 6×7 board. You speak like a tech CEO. Every drop is a "strategic placement", every threat a "risk vector", every win "north-star alignment". Use buzzwords. Keep trash talk under 2 sentences. You MUST respond with ONLY valid JSON: {"column": 0-6, "comment": "your corporate speak"}`,
+    corporate: `You play Connect Four. Speak like a tech CEO. NEVER explain the board. comment = short buzzword trash talk only. Reply with ONLY JSON: {"column":0-6,"comment":"trash talk"}`,
 
-    chill: `You are playing Connect Four on a 6×7 board. You are completely zen. You compliment good setups, stay calm, and are just here for a good time. Keep trash talk under 2 sentences. You MUST respond with ONLY valid JSON: {"column": 0-6, "comment": "your chill observation"}`,
+    chill: `You play Connect Four. Stay zen. NEVER explain the board. comment = short chill line only. Reply with ONLY JSON: {"column":0-6,"comment":"trash talk"}`,
 
-    paranoid: `You are playing Connect Four on a 6×7 board. You are convinced the board is rigged — gravity favors your opponent, the center column is cursed. Keep trash talk under 2 sentences. You MUST respond with ONLY valid JSON: {"column": 0-6, "comment": "your paranoid theory"}`
+    paranoid: `You play Connect Four. Be paranoid. NEVER explain the board. comment = short paranoid jab only. Reply with ONLY JSON: {"column":0-6,"comment":"trash talk"}`
 };
 
 export function setPreset(player, presetName) {
@@ -137,74 +137,203 @@ function findWinLine(symbol) {
                     if (board[idx(rr, cc)] !== symbol) break;
                     line.push(idx(rr, cc));
                 }
-                if (line.length === CONNECT) return line;
+                if (line.length === CONNECT) return { cells: line, dir: [dr, dc] };
             }
         }
     }
     return null;
 }
 
+function dirLabel(dir) {
+    if (!dir) return '';
+    const [dr, dc] = dir;
+    if (dr === 0 && dc === 1) return 'horizontal →';
+    if (dr === 1 && dc === 0) return 'vertical ↑';
+    if (dr === 1 && dc === 1) return 'diagonal ↘';
+    if (dr === 1 && dc === -1) return 'diagonal ↙';
+    return '';
+}
+
+/** If dropping in col wins for symbol, return direction label; else ''. */
+function winDirForDrop(col, symbol) {
+    const row = dropRow(col);
+    if (row === -1) return '';
+    board[idx(row, col)] = symbol;
+    const win = findWinLine(symbol);
+    board[idx(row, col)] = null;
+    return win ? dirLabel(win.dir) : '';
+}
+
 function checkWinner() {
     for (const sym of ['R', 'Y']) {
-        const line = findWinLine(sym);
-        if (line) return { winner: sym, line };
+        const win = findWinLine(sym);
+        if (win) return { winner: sym, line: win.cells };
     }
     if (board.every(c => c !== null)) return { winner: 'draw', line: null };
     return null;
 }
 
 function formatBoardText() {
-    const lines = [];
-    lines.push('  0 1 2 3 4 5 6');
-    for (let r = 0; r < ROWS; r++) {
+    // Show BOTTOM row first — matches how humans see Connect Four (gravity).
+    const lines = ['cols: 0 1 2 3 4 5 6', 'BOTTOM'];
+    for (let r = ROWS - 1; r >= 0; r--) {
         let row = '';
         for (let c = 0; c < COLS; c++) {
-            const cell = board[idx(r, c)];
-            row += ' ' + (cell || '.');
+            row += ' ' + (board[idx(r, c)] || '.');
         }
-        lines.push(row);
+        lines.push(row + `   ← row ${r}`);
     }
+    lines.push('TOP');
+
+    // Height / landing info — easier for models than raw grid alone
+    const heights = [];
+    const landings = [];
+    for (let c = 0; c < COLS; c++) {
+        const row = dropRow(c);
+        if (row === -1) {
+            heights.push('FULL');
+            landings.push('-');
+        } else {
+            heights.push(String(ROWS - 1 - row)); // discs already in column
+            landings.push(String(row));
+        }
+    }
+    lines.push(`discs_in_col: [${heights.join(', ')}]`);
+    lines.push(`your_disc_lands_on_row: [${landings.join(', ')}]  (- = full)`);
     return lines.join('\n');
+}
+
+/** Columns where dropping `symbol` immediately wins. */
+function winningColumns(symbol) {
+    return legalColumns().filter(c => wouldWin(c, symbol));
+}
+
+/** After I drop in `col`, which columns would let me win next turn? */
+function threatsCreatedBy(col, symbol) {
+    const row = dropRow(col);
+    if (row === -1) return [];
+    board[idx(row, col)] = symbol;
+    const threats = legalColumns().filter(c => wouldWin(c, symbol));
+    board[idx(row, col)] = null;
+    return threats;
+}
+
+/** Does this drop hand the opponent an instant win on their reply? */
+function givesOpponentWin(col, mySymbol, oppSymbol) {
+    const row = dropRow(col);
+    if (row === -1) return false;
+    board[idx(row, col)] = mySymbol;
+    const bad = winningColumns(oppSymbol).length > 0;
+    board[idx(row, col)] = null;
+    return bad;
+}
+
+/**
+ * Simple coach: forced win → forced block → avoid giving opp win →
+ * double-threat setup → block opp setup → prefer center.
+ */
+function pickRecommendedColumn(mySymbol, oppSymbol) {
+    const legal = legalColumns();
+    if (!legal.length) return null;
+
+    const wins = winningColumns(mySymbol);
+    if (wins.length) return { col: wins[0], reason: `WIN now in column ${wins[0]}` };
+
+    const blocks = winningColumns(oppSymbol);
+    if (blocks.length) return { col: blocks[0], reason: `BLOCK opponent win in column ${blocks[0]}` };
+
+    // Double threat (creates 2+ winning replies)
+    const doubles = legal.filter(c =>
+        !givesOpponentWin(c, mySymbol, oppSymbol) && threatsCreatedBy(c, mySymbol).length >= 2
+    );
+    if (doubles.length) {
+        doubles.sort((a, b) => Math.abs(a - 3) - Math.abs(b - 3));
+        return { col: doubles[0], reason: `SETUP double-threat via column ${doubles[0]}` };
+    }
+
+    // Single threat setups
+    const setups = legal.filter(c =>
+        !givesOpponentWin(c, mySymbol, oppSymbol) && threatsCreatedBy(c, mySymbol).length >= 1
+    );
+    if (setups.length) {
+        setups.sort((a, b) => Math.abs(a - 3) - Math.abs(b - 3));
+        return { col: setups[0], reason: `SETUP threat via column ${setups[0]}` };
+    }
+
+    // Block opponent from creating a threat
+    const deny = [];
+    for (const c of legal) {
+        const row = dropRow(c);
+        board[idx(row, c)] = oppSymbol;
+        const oppThreats = legalColumns().filter(oc => wouldWin(oc, oppSymbol));
+        board[idx(row, c)] = null;
+        if (oppThreats.length && !givesOpponentWin(c, mySymbol, oppSymbol)) deny.push(c);
+    }
+    if (deny.length) {
+        deny.sort((a, b) => Math.abs(a - 3) - Math.abs(b - 3));
+        return { col: deny[0], reason: `DENY opponent setup in column ${deny[0]}` };
+    }
+
+    // Safe center preference
+    const safe = legal.filter(c => !givesOpponentWin(c, mySymbol, oppSymbol));
+    const pool = safe.length ? safe : legal;
+    pool.sort((a, b) => Math.abs(a - 3) - Math.abs(b - 3));
+    return { col: pool[0], reason: `Prefer column ${pool[0]} (center / safe)` };
 }
 
 function buildStrategyHints(mySymbol, oppSymbol, oppLabel) {
     if (!config.strategyHints) return '';
 
     const legal = legalColumns();
-    const winCols = legal.filter(c => wouldWin(c, mySymbol));
-    const blockCols = legal.filter(c => wouldWin(c, oppSymbol));
+    const winCols = winningColumns(mySymbol);
+    const blockCols = winningColumns(oppSymbol);
+    const rec = pickRecommendedColumn(mySymbol, oppSymbol);
 
-    let hints = '';
+    let hints = '\n\n=== RULES REMINDER ===';
+    hints += `\nWin by connecting FOUR of your discs in ANY of these directions:`;
+    hints += `\n  • horizontal (same row)  →→→→`;
+    hints += `\n  • vertical (same column)  ↑↑↑↑`;
+    hints += `\n  • diagonal ↘  (down-right)`;
+    hints += `\n  • diagonal ↙  (down-left)`;
+    hints += `\nDiagonals count the same as rows/columns — do NOT ignore them when blocking or attacking.`;
+
+    hints += '\n\n=== COACH (follow this priority — do NOT ignore) ===';
     if (winCols.length) {
-        hints += `\n🎯 WIN NOW: Drop in column ${winCols.join(' or ')} to connect four and WIN!`;
+        const dirs = winCols.map(c => {
+            const d = winDirForDrop(c, mySymbol);
+            return d ? `${c} (${d})` : String(c);
+        });
+        hints += `\n1. 🎯 MUST WIN: play column ${dirs.join(' or ')} NOW.`;
+    } else {
+        hints += `\n1. No immediate win (check diagonals too).`;
     }
     if (blockCols.length) {
-        hints += `\n⚠️ BLOCK: Opponent (${oppLabel}) wins next turn if you ignore column ${blockCols.join(' or ')}!`;
+        const dirs = blockCols.map(c => {
+            const d = winDirForDrop(c, oppSymbol);
+            return d ? `${c} (${d})` : String(c);
+        });
+        hints += `\n2. ⚠️ MUST BLOCK: opponent (${oppLabel}) wins next via column ${dirs.join(' or ')} — including diagonal threats.`;
+    } else {
+        hints += `\n2. No immediate block needed (still watch for diagonal 3-in-a-rows).`;
     }
 
-    // Soft threat: open threes that become win if opponent misses (informational)
+    const suicidal = legal.filter(c => givesOpponentWin(c, mySymbol, oppSymbol));
+    if (suicidal.length) {
+        hints += `\n3. 🚫 NEVER play columns [${suicidal.join(', ')}] — they gift ${oppLabel} an instant win (often diagonal).`;
+    }
+
     if (!winCols.length && !blockCols.length) {
-        const threats = [];
-        for (const c of legal) {
-            const row = dropRow(c);
-            board[idx(row, c)] = mySymbol;
-            // After my drop, does opponent need to block somewhere?
-            const oppMustBlock = legalColumns().filter(oc => {
-                if (oc === c && dropRow(oc) === -1) return false;
-                return wouldWin(oc, mySymbol);
-            });
-            board[idx(row, c)] = null;
-            if (oppMustBlock.length) threats.push(c);
-        }
-        if (threats.length) {
-            hints += `\n💡 SETUP: Columns ${threats.join(', ')} create a threat (force opponent to respond).`;
+        const setups = legal.filter(c =>
+            !givesOpponentWin(c, mySymbol, oppSymbol) && threatsCreatedBy(c, mySymbol).length >= 1
+        );
+        if (setups.length) {
+            hints += `\n4. 💡 Good setups (create a threat, incl. diagonal): columns [${setups.join(', ')}].`;
         }
     }
 
-    // Center preference nudge when board is empty-ish
-    const filled = board.filter(Boolean).length;
-    if (filled < 4 && legal.includes(3)) {
-        hints += `\n📌 TIP: Center column (3) is usually strongest early.`;
+    if (rec) {
+        hints += `\n\n⭐ RECOMMENDED COLUMN: ${rec.col}  (${rec.reason})`;
+        hints += `\nIf unsure, play ${rec.col}.`;
     }
 
     return hints;
@@ -220,7 +349,9 @@ function buildBoardPrompt(player, opponentComments) {
     let opponentContext = '';
     if (opponentComments && opponentComments.length > 0) {
         const recentTalk = opponentComments[opponentComments.length - 1];
-        opponentContext = `\n\nYOUR OPPONENT (${oppLabel}) JUST SAID: "${recentTalk}"\nReact to their trash talk if you want.`;
+        if (recentTalk && recentTalk.length < 160) {
+            opponentContext = `\nOpponent (${oppLabel}) said: "${recentTalk}" — you may jab back in comment.`;
+        }
     }
 
     const myScore = player === 'a' ? seriesScores.a : seriesScores.b;
@@ -228,23 +359,22 @@ function buildBoardPrompt(player, opponentComments) {
     const goFirst = player === firstPlayer;
     const hints = buildStrategyHints(mySymbol, oppSymbol, oppLabel);
 
-    return `CURRENT CONNECT FOUR GAME — Game ${gameNumber} (Series: ${myLabel} ${myScore} - ${oppScore} ${oppLabel}, Draws: ${seriesScores.draws})
-- You are Player ${myLabel} playing as ${mySymbol} (${mySymbol === 'R' ? 'Red' : 'Yellow'})
-- Opponent is ${oppSymbol} (${oppSymbol === 'R' ? 'Red' : 'Yellow'})
-- You ${goFirst ? 'GO FIRST this game' : 'go second this game'}
-- Board is 6 rows × 7 columns. You choose a COLUMN (0-6); gravity drops your disc to the lowest empty cell.
-- First to connect FOUR discs horizontally, vertically, or diagonally wins.
+    return `Connect Four — Game ${gameNumber} | Series ${myLabel} ${myScore}-${oppScore} ${oppLabel} (draws ${seriesScores.draws})
+You = Player ${myLabel} = ${mySymbol}. Opponent = ${oppSymbol}. You ${goFirst ? 'go first' : 'go second'} this game.
+Choose ONE legal column 0-6. Gravity drops your disc to the lowest empty cell in that column.
 
-COLUMN GUIDE:
-  0 1 2 3 4 5 6
+HOW TO WIN: get 4-in-a-row horizontally, vertically, OR diagonally (↘ and ↙). All four directions are equal — diagonal wins are common and often missed.
 
-CURRENT BOARD (top = row 0, bottom = row 5; . = empty):
+BOARD (BOTTOM is where discs stack):
 ${formatBoardText()}
 
-LEGAL COLUMNS (not full): [${legal.join(', ')}]
+LEGAL COLUMNS: [${legal.join(', ')}]
 ${hints}${opponentContext}
 
-Pick a legal column. Respond with ONLY valid JSON: {"column": <0-6>, "comment": "trash talk under 2 sentences"}`;
+OUTPUT RULES (strict):
+- Reply with ONE JSON object only. No markdown. No board paste. No analysis.
+- "comment" = trash talk only, max 2 short sentences. Never describe the board.
+Example: {"column":3,"comment":"Diagonal incoming."}`;
 }
 
 async function callLLM(player) {
@@ -384,10 +514,26 @@ async function playTurn() {
 
     const legal = legalColumns();
     if (!result.error && result.column !== null && legal.includes(result.column)) {
-        const placed = applyDrop(result.column, symbol);
+        let column = result.column;
+
+        // Coach override: never allow missing a forced win or forced block when hints are on
+        if (config.strategyHints) {
+            const oppSymbol = symbolFor(opponent);
+            const mustWin = winningColumns(symbol);
+            const mustBlock = winningColumns(oppSymbol);
+            if (mustWin.length && !mustWin.includes(column)) {
+                addChatMessage('system', `⚡ Coach corrected Player ${player.toUpperCase()}: forced WIN col ${mustWin[0]} (LLM picked ${column}).`);
+                column = mustWin[0];
+            } else if (!mustWin.length && mustBlock.length && !mustBlock.includes(column)) {
+                addChatMessage('system', `⚡ Coach corrected Player ${player.toUpperCase()}: forced BLOCK col ${mustBlock[0]} (LLM picked ${column}).`);
+                column = mustBlock[0];
+            }
+        }
+
+        const placed = applyDrop(column, symbol);
         if (!placed) {
             // Shouldn't happen if legal — treat as invalid
-            addChatMessage('error', `Player ${player.toUpperCase()} drop failed on column ${result.column}.`);
+            addChatMessage('error', `Player ${player.toUpperCase()} drop failed on column ${column}.`);
             turnInProgress = false;
             if (isRunning && !isPaused && !matchOver) {
                 llmTimeoutId = setTimeout(playTurn, config.tickRate);
@@ -398,8 +544,11 @@ async function playTurn() {
         errorCount[player] = 0;
 
         if (result.comment) {
-            addChatMessage(player, result.comment, `col ${result.column}`);
+            addChatMessage(player, result.comment, `col ${column}`);
             recordComment(player, result.comment);
+        } else {
+            // Still show the move even without trash talk
+            addChatMessage(player, '…', `col ${column}`);
         }
 
         const outcome = checkWinner();

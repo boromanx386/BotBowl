@@ -1,16 +1,13 @@
 // ======================================================================
-// game-engine.js — Pong physics, rendering, and SEQUENTIAL LLM orchestration
+// game-engine.js — Pong physics, rendering, and PARALLEL LLM orchestration
 // ======================================================================
 //
-// ARCHITECTURE CHANGE from the old monolith:
-// Instead of calling both LLMs in parallel (Promise.all), we now alternate:
+// Pong is real-time: both paddles must react to the ball every tick.
+// Unlike turn-based games (TTT / Battleship / Connect 4), both LLMs are
+// called in parallel via Promise.all — neither waits on the other.
 //
-//   Tick 1: LLM A gets game state + B's last comment → A responds
-//   Tick 2: LLM B gets game state + A's last comment → B responds (reacts to A!)
-//   Tick 3: LLM A gets game state + B's last comment → A responds (reacts to B!)
-//   ...
-//
-// This creates a real dialogue — one triggers the other.
+// Trash talk still works: each player sees the opponent's comments from
+// the *previous* tick (already recorded in chat history).
 
 import { llmChat, parseLLMResponse, saveMatchHistory } from './llm-client.js';
 import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels } from './chat.js';
@@ -26,19 +23,21 @@ let llmTickId = null;
 let totalTokensBurned = 0;
 let currentMoves = { a: 'stay', b: 'stay' };
 let llmStatus = { a: 'ready', b: 'ready' };
-let currentTurn = 'a'; // who plays next — alternates each tick
+let llmTickInFlight = false;
+let paddleSeekY = { a: null, b: null }; // target paddle-center Y; auto-brake so we don't slam walls
+let lastMissDetail = { a: null, b: null }; // richer miss feedback for next prompt
 
 // --- Personality presets ---
 const PERSONALITY_PRESETS = {
-    aggressive: `You are a Pong player. You are FURIOUS. Every miss is someone else's fault — the ball, the physics engine, the network, your opponent's dirty tactics. You rage in all caps sometimes. Keep it under 2 sentences. You MUST respond with ONLY valid JSON: {"direction": "up"|"down"|"stay", "comment": "your rage"}`,
+    aggressive: `You play Pong. Paddle moves UP/DOWN only (not left/right). Be furious. Prefer "stay" when aligned with the ball. Your direction is HELD until the next tick — spamming up/down slams you into the wall. NEVER explain coords. ONLY JSON: {"direction":"up"|"down"|"stay","comment":"short trash talk"}`,
 
-    philosophical: `You are a Pong player. You view Pong as a metaphor for the human condition. Every miss is an exploration of determinism vs free will. You reference Sartre, Camus, or Nietzsche if appropriate. Keep it under 2 sentences. You MUST respond with ONLY valid JSON: {"direction": "up"|"down"|"stay", "comment": "your philosophical musing"}`,
+    philosophical: `You play Pong. Paddle moves UP/DOWN only. Prefer "stay" when aligned. Direction persists until next tick — don't overshoot. ONLY JSON: {"direction":"up"|"down"|"stay","comment":"short musing"}`,
 
-    corporate: `You are a Pong player. You speak like a tech startup CEO. Every miss is a "learning opportunity", every point is "synergy". You use buzzwords like "pivot", "leverage", "stakeholder", "north star". Keep it under 2 sentences. You MUST respond with ONLY valid JSON: {"direction": "up"|"down"|"stay", "comment": "your corporate speak"}`,
+    corporate: `You play Pong. Paddle moves UP/DOWN only. Prefer "stay" when aligned. Don't overshoot. ONLY JSON: {"direction":"up"|"down"|"stay","comment":"short buzzwords"}`,
 
-    chill: `You are a Pong player. You are completely zen. Nothing bothers you. You compliment your opponent on good shots. You're just here for a good time. Keep it under 2 sentences. You MUST respond with ONLY valid JSON: {"direction": "up"|"down"|"stay", "comment": "your chill observation"}`,
+    chill: `You play Pong. Paddle moves UP/DOWN only. Prefer "stay" when aligned. Don't overshoot. ONLY JSON: {"direction":"up"|"down"|"stay","comment":"short chill line"}`,
 
-    paranoid: `You are a Pong player. You are convinced the game is rigged against you. The ball is sentient and targeting you. Your opponent is cheating. The physics are biased. Keep it under 2 sentences. You MUST respond with ONLY valid JSON: {"direction": "up"|"down"|"stay", "comment": "your paranoid theory"}`
+    paranoid: `You play Pong. Paddle moves UP/DOWN only. Prefer "stay" when aligned. Don't slam into the wall. ONLY JSON: {"direction":"up"|"down"|"stay","comment":"short jab"}`
 };
 
 export function setPreset(player, presetName) {
@@ -97,6 +96,7 @@ function gameLoop() {
     if (!isRunning || isPaused || gameState.matchOver) return;
     updatePhysics();
     checkCollisions();
+    refreshSeekTargets();
     updatePaddlePositions();
     render();
 }
@@ -138,14 +138,24 @@ function checkCollisions() {
 
     if (ball.x < 0) {
         pb.score++;
-        lastResult.a = 'miss';  // A missed the ball
-        lastResult.b = 'hit';   // B's shot got past A
+        lastResult.a = 'miss';
+        lastResult.b = 'hit';
+        lastMissDetail.a = {
+            paddleCenter: Math.round(pa.y + gameState.paddleHeight / 2),
+            ballY: Math.round(ball.y),
+            error: Math.round(ball.y - (pa.y + gameState.paddleHeight / 2)),
+        };
         onPointScored('b');
     }
     if (ball.x > gameState.canvasWidth) {
         pa.score++;
-        lastResult.b = 'miss';  // B missed the ball
-        lastResult.a = 'hit';   // A's shot got past B
+        lastResult.b = 'miss';
+        lastResult.a = 'hit';
+        lastMissDetail.b = {
+            paddleCenter: Math.round(pb.y + gameState.paddleHeight / 2),
+            ballY: Math.round(ball.y),
+            error: Math.round(ball.y - (pb.y + gameState.paddleHeight / 2)),
+        };
         onPointScored('a');
     }
 }
@@ -198,15 +208,39 @@ function resetBall(direction) {
 }
 
 function updatePaddlePositions() {
-    const pa = gameState.paddleA;
-    const pb = gameState.paddleB;
     const speed = gameState.paddleSpeed;
+    const deadzone = Math.max(6, gameState.paddleHeight / 6);
 
-    if (currentMoves.a === 'up') pa.y = Math.max(0, pa.y - speed);
-    else if (currentMoves.a === 'down') pa.y = Math.min(gameState.canvasHeight - gameState.paddleHeight, pa.y + speed);
+    for (const player of ['a', 'b']) {
+        const paddle = player === 'a' ? gameState.paddleA : gameState.paddleB;
+        const center = paddle.y + gameState.paddleHeight / 2;
+        const seek = paddleSeekY[player];
+        let move = currentMoves[player];
 
-    if (currentMoves.b === 'up') pb.y = Math.max(0, pb.y - speed);
-    else if (currentMoves.b === 'down') pb.y = Math.min(gameState.canvasHeight - gameState.paddleHeight, pb.y + speed);
+        // Auto-brake ONLY — stop if continuing would overshoot the intercept target.
+        // Does NOT flip direction or move when LLM said "stay".
+        if (seek != null && move !== 'stay') {
+            const diff = seek - center;
+            if (Math.abs(diff) <= deadzone) {
+                move = 'stay';
+                currentMoves[player] = 'stay';
+            } else if (move === 'up' && diff > 0) {
+                // Already past target going up — brake
+                move = 'stay';
+                currentMoves[player] = 'stay';
+            } else if (move === 'down' && diff < 0) {
+                // Already past target going down — brake
+                move = 'stay';
+                currentMoves[player] = 'stay';
+            }
+        }
+
+        if (move === 'up') {
+            paddle.y = Math.max(0, paddle.y - speed);
+        } else if (move === 'down') {
+            paddle.y = Math.min(gameState.canvasHeight - gameState.paddleHeight, paddle.y + speed);
+        }
+    }
 }
 
 // --- Rendering ---
@@ -286,102 +320,158 @@ function predictBallAtX(targetX) {
 // --- Track last hit/miss for feedback ---
 let lastResult = { a: null, b: null }; // 'hit' | 'miss' | null
 
+/**
+ * Compute seek target + coach direction for a player.
+ * Updates paddleSeekY so physics can auto-brake.
+ */
+function getPaddleAdvice(player) {
+    const ball = gameState.ball;
+    const myPaddle = player === 'a' ? gameState.paddleA : gameState.paddleB;
+    const canvasH = gameState.canvasHeight;
+    const myPaddleCenter = myPaddle.y + gameState.paddleHeight / 2;
+    const myPaddleX = player === 'a'
+        ? gameState.paddleA.x + gameState.paddleWidth
+        : gameState.paddleB.x;
+
+    const toward = player === 'a' ? ball.vx < 0 : ball.vx > 0;
+    const prediction = toward ? predictBallAtX(myPaddleX) : null;
+
+    let seekY;
+    let coachDir = 'stay';
+    let aligned = true;
+    let diff = 0;
+    let predY = null;
+
+    if (prediction) {
+        predY = prediction.predictedY;
+        // Clamp seek into reachable paddle-center range
+        const minC = gameState.paddleHeight / 2;
+        const maxC = canvasH - gameState.paddleHeight / 2;
+        seekY = Math.max(minC, Math.min(maxC, predY));
+        diff = seekY - myPaddleCenter;
+        const dead = gameState.paddleHeight / 3;
+        if (Math.abs(diff) <= dead) {
+            coachDir = 'stay';
+            aligned = true;
+        } else {
+            coachDir = diff > 0 ? 'down' : 'up';
+            aligned = false;
+        }
+    } else {
+        // Ball away — gently recenter, don't chase ghosts
+        seekY = canvasH / 2;
+        diff = seekY - myPaddleCenter;
+        if (Math.abs(diff) > gameState.paddleHeight / 2) {
+            coachDir = diff > 0 ? 'down' : 'up';
+            aligned = false;
+        } else {
+            coachDir = 'stay';
+            aligned = true;
+        }
+    }
+
+    paddleSeekY[player] = seekY;
+    return {
+        toward,
+        prediction,
+        seekY,
+        predY,
+        coachDir,
+        aligned,
+        diff,
+        myPaddleCenter,
+        canvasH,
+        myPaddleX,
+    };
+}
+
+// Refresh seek targets every physics frame so auto-brake tracks the ball
+function refreshSeekTargets() {
+    if (!gameState || gameState.matchOver) return;
+    getPaddleAdvice('a');
+    getPaddleAdvice('b');
+}
+
 // --- LLM prompt building (with opponent context + prediction + feedback) ---
 function buildGameStatePrompt(player, opponentComments) {
     const ball = gameState.ball;
     const myPaddle = player === 'a' ? gameState.paddleA : gameState.paddleB;
-    const oppPaddle = player === 'a' ? gameState.paddleB : gameState.paddleA;
+    const advice = getPaddleAdvice(player);
     const myScore = myPaddle.score;
-    const oppScore = oppPaddle.score;
-
-    let ballHeading;
-    if (player === 'a') {
-        ballHeading = ball.vx > 0 ? 'AWAY from you (toward opponent)' : 'TOWARD you';
-    } else {
-        ballHeading = ball.vx < 0 ? 'AWAY from you (toward opponent)' : 'TOWARD you';
-    }
-
-    const ballVerticalTrend = ball.vy > 0 ? 'moving DOWN' : ball.vy < 0 ? 'moving UP' : 'flat';
-    const canvasH = gameState.canvasHeight;
+    const oppScore = (player === 'a' ? gameState.paddleB : gameState.paddleA).score;
+    const canvasH = advice.canvasH;
     const canvasW = gameState.canvasWidth;
-    const myPaddleCenter = myPaddle.y + gameState.paddleHeight / 2;
-    const ballYNorm = (ball.y / canvasH).toFixed(2);
-    const myPaddleYNorm = (myPaddleCenter / canvasH).toFixed(2);
 
-    // --- Trajectory prediction ---
-    const myPaddleX = player === 'a' ? gameState.paddleA.x + gameState.paddleWidth : gameState.paddleB.x;
-    const prediction = predictBallAtX(myPaddleX);
+    const ballVerticalTrend = ball.vy > 0 ? 'DOWN' : ball.vy < 0 ? 'UP' : 'flat';
 
     let predictionBlock = '';
     let actionGuidance = '';
 
-    if (prediction && ballHeading.includes('TOWARD')) {
-        const predY = Math.round(prediction.predictedY);
-        const predYNorm = (prediction.predictedY / canvasH).toFixed(2);
-        const diff = prediction.predictedY - myPaddleCenter;
-        const diffRounded = Math.round(Math.abs(diff));
-        const framesLeft = prediction.framesToArrive;
+    if (advice.toward && advice.prediction) {
+        const predY = Math.round(advice.predY);
+        const diffRounded = Math.round(Math.abs(advice.diff));
+        const framesLeft = advice.prediction.framesToArrive;
         const framesNeeded = Math.ceil(diffRounded / gameState.paddleSpeed);
-        const canReach = framesNeeded <= framesLeft;
-        const dirNeeded = diff > 0 ? 'DOWN' : diff < 0 ? 'UP' : 'STAY';
-
         predictionBlock = `
-TRAJECTORY PREDICTION:
-- When the ball reaches your paddle line (x=${Math.round(myPaddleX)}), it will be at y=${predY} (normalized: ${predYNorm})
-- Wall bounces before arrival: ${prediction.bounces}
-- Ball arrives in ~${framesLeft} frames
-- Your paddle center is at y=${Math.round(myPaddleCenter)}
-- You need to move ${dirNeeded} by ${diffRounded}px to intercept
-- Your paddle moves ${gameState.paddleSpeed}px/frame, so you need ~${framesNeeded} frames to get there
-- You ${canReach ? 'CAN' : 'CANNOT'} reach it in time!`;
-
-        if (Math.abs(diff) < gameState.paddleHeight / 2) {
-            actionGuidance = `\nYOUR PADDLE IS ALREADY ALIGNED — STAY.`;
+INTERCEPT TARGET:
+- Ball arrives at your paddle at y≈${predY} in ~${framesLeft} frames (${advice.prediction.bounces} wall bounce(s))
+- Your paddle center is y=${Math.round(advice.myPaddleCenter)} (covers ${Math.round(myPaddle.y)}–${Math.round(myPaddle.y + gameState.paddleHeight)})
+- Error: ${diffRounded}px ${advice.diff > 0 ? 'TOO HIGH (need DOWN)' : advice.diff < 0 ? 'TOO LOW (need UP)' : 'ALIGNED'}`;
+        if (advice.aligned) {
+            actionGuidance = `\n⭐ ADVICE: You are aligned — reply "stay". Holding up/down will overshoot into the wall.`;
         } else {
-            actionGuidance = `\nACTION: Move ${dirNeeded} to intercept the ball at y=${predY}.`;
+            actionGuidance = `\n⭐ ADVICE: Best reply right now is "${advice.coachDir}" toward y≈${Math.round(advice.seekY)}.`;
+            actionGuidance += `\n  You need ~${framesNeeded} frames; ball arrives in ~${framesLeft} — ${framesNeeded <= framesLeft ? 'reachable' : 'LATE'}.`;
+            actionGuidance += `\n  Your direction is held until the next tick — one "${advice.coachDir}" is enough; switch to "stay" once near.`;
         }
     } else {
-        predictionBlock = `
-TRAJECTORY PREDICTION:
-- Ball is moving AWAY from you — no action needed right now.
-- Stay centered or anticipate the return.`;
-        actionGuidance = `\nThe ball is going to your opponent. STAY or recenter.`;
+        predictionBlock = `\nBall is AWAY from you (going to opponent).`;
+        actionGuidance = advice.aligned
+            ? `\n⭐ ADVICE: Recentered — reply "stay".`
+            : `\n⭐ ADVICE: Soft recenter with "${advice.coachDir}", then "stay". Do NOT hold direction into the wall.`;
     }
 
-    // --- Last result feedback ---
     let feedbackBlock = '';
-    if (lastResult[player]) {
-        if (lastResult[player] === 'miss') {
-            feedbackBlock = `\n\nFEEDBACK: You MISSED the last ball. Do better this time!`;
-        } else if (lastResult[player] === 'hit') {
-            feedbackBlock = `\n\nFEEDBACK: Nice! You HIT the last ball. Keep it up!`;
-        }
-        // Reset after showing once
+    if (lastResult[player] === 'miss' && lastMissDetail[player]) {
+        const m = lastMissDetail[player];
+        const side = m.error > 0 ? 'TOO HIGH (paddle above ball)' : m.error < 0 ? 'TOO LOW (paddle below ball)' : 'close but missed';
+        feedbackBlock = `\n\nFEEDBACK — YOU MISSED:
+- Ball was at y=${m.ballY}, your paddle center at y=${m.paddleCenter} (${side}, error ${m.error}px).
+- Next time track the INTERCEPT TARGET and STAY when aligned. Do not hold up/down into the wall.`;
+        lastMissDetail[player] = null;
+        lastResult[player] = null;
+    } else if (lastResult[player] === 'hit') {
+        feedbackBlock = `\n\nFEEDBACK: You HIT — good. Keep centering on the intercept target.`;
         lastResult[player] = null;
     }
 
-    // Build opponent context section
     let opponentContext = '';
     if (opponentComments && opponentComments.length > 0) {
-        const oppLabel = player === 'a' ? 'Player B' : 'Player A';
         const recentTalk = opponentComments[opponentComments.length - 1];
-        opponentContext = `\n\nYOUR OPPONENT (${oppLabel}) JUST SAID: "${recentTalk}"\nReact to their trash talk if you want. Let it fuel you.`;
+        if (recentTalk && recentTalk.length < 160) {
+            const oppLabel = player === 'a' ? 'B' : 'A';
+            opponentContext = `\nOpponent (${oppLabel}) said: "${recentTalk}"`;
+        }
     }
 
-    return `CURRENT GAME STATE:
-- Canvas size: ${canvasW}x${canvasH} — y ranges from 0 (top) to ${canvasH} (bottom)
-- Ball position: (${Math.round(ball.x)}, ${Math.round(ball.y)}) — vertical: ${ballYNorm} (0=top, 1=bottom)
-- Ball is ${ballHeading} and ${ballVerticalTrend}
-- Ball velocity: vx=${ball.vx.toFixed(1)}, vy=${ball.vy.toFixed(1)}
-- Your paddle center: y=${Math.round(myPaddleCenter)} (normalized: ${myPaddleYNorm})
-- Your paddle covers y=${Math.round(myPaddle.y)} to y=${Math.round(myPaddle.y + gameState.paddleHeight)} (height: ${gameState.paddleHeight}px)
-- Score: You ${myScore} — ${oppScore} Opponent
-- Rally hits so far: ${gameState.rallyCount}
+    return `Pong — you are Player ${player.toUpperCase()} on the ${player === 'a' ? 'LEFT' : 'RIGHT'} side.
+CONTROLS: "up" = toward TOP (y decreases), "down" = toward BOTTOM (y increases), "stay" = hold.
+IMPORTANT: Your chosen direction is HELD until your next reply (~${config.tickRate}ms). Holding up/down too long SLAMS you into the top/bottom wall. Prefer "stay" once near the target.
+
+Score You ${myScore} — ${oppScore} Opp | Rally ${gameState.rallyCount}
+Ball (${Math.round(ball.x)}, ${Math.round(ball.y)}) vx=${ball.vx.toFixed(1)} vy=${ball.vy.toFixed(1)} (${ballVerticalTrend})
+Canvas ${canvasW}×${canvasH} (y=0 TOP … y=${canvasH} BOTTOM)
 ${predictionBlock}${actionGuidance}${feedbackBlock}${opponentContext}
 
-You are on the ${player === 'a' ? 'LEFT' : 'RIGHT'} side.
-${Math.abs((prediction?.predictedY ?? myPaddleCenter) - myPaddleCenter) < gameState.paddleHeight / 2 ? 'Your paddle is aligned — STAY.' : `Move ${((prediction?.predictedY ?? myPaddleCenter) > myPaddleCenter) ? 'DOWN' : 'UP'} to reach the predicted ball position.`}
-Respond with ONLY JSON: {"direction": "up"|"down"|"stay", "comment": "trash talk under 2 sentences"}`;
+OUTPUT: ONE JSON only. No analysis.
+Example: {"direction":"${advice.coachDir}","comment":"Mine."}`;
+}
+
+/** Record seek target for auto-brake only — does NOT override LLM direction. */
+function noteSeekTarget(player) {
+    const advice = getPaddleAdvice(player);
+    paddleSeekY[player] = advice.seekY;
+    return advice;
 }
 
 // --- Call a single LLM player ---
@@ -425,39 +515,53 @@ async function callLLM(player) {
     }
 }
 
-// --- SEQUENTIAL LLM tick — alternates between A and B ---
+// --- PARALLEL LLM tick — both paddles react every tick ---
 async function llmTick() {
     if (!isRunning || isPaused || gameState.matchOver) return;
+    if (llmTickInFlight) return; // don't stack overlapping ticks
+    llmTickInFlight = true;
 
-    const player = currentTurn;
-    const opponent = currentTurn === 'a' ? 'b' : 'a';
-
-    // Mark current player as thinking
-    llmStatus[player] = 'thinking';
+    llmStatus = { a: 'thinking', b: 'thinking' };
     updateStatusDots(llmStatus.a, llmStatus.b);
 
-    // Call only the current player's LLM
-    const result = await callLLM(player);
+    // Snapshot opponent comments *before* this tick so both see prior trash talk
+    const [resultA, resultB] = await Promise.all([callLLM('a'), callLLM('b')]);
+
+    llmTickInFlight = false;
 
     // Re-check after async — match may have ended while we were waiting
     if (!isRunning || gameState.matchOver) return;
 
-    if (!result.error) {
-        currentMoves[player] = result.direction;
-        llmStatus[player] = 'ready';
+    if (!resultA.error) {
+        noteSeekTarget('a');
+        let dir = (resultA.direction || 'stay').toLowerCase();
+        if (dir !== 'up' && dir !== 'down' && dir !== 'stay') dir = 'stay';
+        currentMoves.a = dir;
+        llmStatus.a = 'ready';
+        if (resultA.comment) {
+            addChatMessage('a', resultA.comment, dir);
+            recordComment('a', resultA.comment);
+        } else {
+            addChatMessage('a', '…', dir);
+        }
+    }
 
-        if (result.comment) {
-            addChatMessage(player, result.comment, result.direction);
-            recordComment(player, result.comment);
+    if (!resultB.error) {
+        noteSeekTarget('b');
+        let dir = (resultB.direction || 'stay').toLowerCase();
+        if (dir !== 'up' && dir !== 'down' && dir !== 'stay') dir = 'stay';
+        currentMoves.b = dir;
+        llmStatus.b = 'ready';
+        if (resultB.comment) {
+            addChatMessage('b', resultB.comment, dir);
+            recordComment('b', resultB.comment);
+        } else {
+            addChatMessage('b', '…', dir);
         }
     }
 
     updateStatusDots(llmStatus.a, llmStatus.b);
 
-    // Switch turn — next tick will call the other player
-    currentTurn = opponent;
-
-    // Schedule next tick ONLY after this one completes — strict alternation, no overlap
     if (isRunning && !isPaused && !gameState.matchOver) {
         llmTickId = setTimeout(llmTick, config.tickRate);
     }
@@ -477,10 +581,12 @@ export function startMatch() {
 
     gameState = createInitialState();
     currentMoves = { a: 'stay', b: 'stay' };
+    paddleSeekY = { a: null, b: null };
+    lastMissDetail = { a: null, b: null };
     lastResult = { a: null, b: null };
     totalTokensBurned = 0;
     llmStatus = { a: 'ready', b: 'ready' };
-    currentTurn = 'a';
+    llmTickInFlight = false;
     clearHistory();
     setPlayerModels(config.modelA, config.modelB);
 
@@ -507,7 +613,7 @@ export function startMatch() {
     isPaused = false;
 
     gameLoopId = setInterval(gameLoop, 1000 / 60);
-    llmTick(); // immediate first call (Player A) — it schedules the next via setTimeout
+    llmTick(); // both paddles fire immediately; schedules next tick after Promise.all
 }
 
 export function pauseMatch() {
@@ -518,12 +624,18 @@ export function pauseMatch() {
 export function resumeMatch() {
     isPaused = false;
     addChatMessage('system', '▶ Match resumed.');
+    if (isRunning && !gameState.matchOver && !llmTickInFlight) {
+        llmTick();
+    }
 }
 
 export function resetMatch() {
     gameState = createInitialState();
     currentMoves = { a: 'stay', b: 'stay' };
-    currentTurn = 'a';
+    paddleSeekY = { a: null, b: null };
+    lastMissDetail = { a: null, b: null };
+    lastResult = { a: null, b: null };
+    llmTickInFlight = false;
     clearHistory();
     document.getElementById('score-a').textContent = '0';
     document.getElementById('score-b').textContent = '0';
@@ -532,12 +644,13 @@ export function resetMatch() {
     if (!isRunning) {
         isRunning = true;
         gameLoopId = setInterval(gameLoop, 1000 / 60);
-        llmTick(); // restarts the sequential setTimeout chain
+        llmTick();
     }
 }
 
 export function stopGame() {
     isRunning = false;
+    llmTickInFlight = false;
     if (gameLoopId) { clearInterval(gameLoopId); gameLoopId = null; }
     if (llmTickId) { clearTimeout(llmTickId); llmTickId = null; }
 }

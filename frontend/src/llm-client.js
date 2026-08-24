@@ -265,7 +265,7 @@ export function parseTTTResponse(content, board) {
 
 /**
  * Parses an LLM response for Connect 4 — extracts a column (0-6) and comment.
- * Validates that the column is not full.
+ * Validates that the column is not full. Strips board-analysis dumps from comments.
  *
  * @param {string} content - Raw LLM response
  * @param {number[]} legalColumns - Columns that still have space
@@ -276,13 +276,29 @@ export function parseConnect4Response(content, legalColumns) {
 
     const accept = (col, comment) => {
         const n = parseInt(col, 10);
-        if (!isNaN(n) && legal.has(n)) return { column: n, comment: comment || '' };
+        if (!isNaN(n) && legal.has(n)) {
+            return { column: n, comment: sanitizeTrashTalk(comment || '') };
+        }
         return null;
     };
 
-    // Strategy 1: Direct JSON — {"column": N} or {"col": N} or {"move": N}
+    // Prefer the LAST JSON-looking object that mentions column/col/move (models often ramble then JSON)
+    const jsonObjects = content.match(/\{[^{}]*\}/g) || [];
+    for (let i = jsonObjects.length - 1; i >= 0; i--) {
+        try {
+            const obj = JSON.parse(jsonObjects[i]);
+            for (const key of ['column', 'col', 'move']) {
+                if (obj[key] !== undefined && obj[key] !== null) {
+                    const hit = accept(obj[key], obj.comment || '');
+                    if (hit) return hit;
+                }
+            }
+        } catch (e) { /* keep looking */ }
+    }
+
+    // Full-content JSON
     try {
-        const obj = JSON.parse(content);
+        const obj = JSON.parse(content.trim());
         for (const key of ['column', 'col', 'move']) {
             if (obj[key] !== undefined && obj[key] !== null) {
                 const hit = accept(obj[key], obj.comment || '');
@@ -291,42 +307,65 @@ export function parseConnect4Response(content, legalColumns) {
         }
     } catch (e) { /* not pure JSON */ }
 
-    // Strategy 2: Extract JSON object from text
-    const jsonMatch = content.match(/\{[\s\S]*?\}/);
-    if (jsonMatch) {
-        try {
-            const obj = JSON.parse(jsonMatch[0]);
-            for (const key of ['column', 'col', 'move']) {
-                if (obj[key] !== undefined && obj[key] !== null) {
-                    const hit = accept(obj[key], obj.comment || '');
-                    if (hit) return hit;
-                }
-            }
-        } catch (e) { /* extraction failed */ }
-    }
-
-    // Strategy 3: Keyword — "column 3" / "col: 2" / "drop in 4"
+    // Keyword — "column 3" / "col: 2" / "drop in 4"
     const kwMatch = content.match(/(?:column|col|drop|play|move)["\s:=#-]*([0-6])/i);
     if (kwMatch) {
-        const hit = accept(kwMatch[1], content.substring(0, 100));
+        const hit = accept(kwMatch[1], '');
         if (hit) return hit;
     }
 
-    // Strategy 4: First standalone digit 0-6 that is legal
-    const allNumbers = content.match(/\b([0-6])\b/g);
-    if (allNumbers) {
-        for (const n of allNumbers) {
-            const hit = accept(n, content.substring(0, 100));
-            if (hit) return hit;
-        }
+    // Last standalone digit 0-6 that is legal (prefer end of response)
+    const allNumbers = [...content.matchAll(/\b([0-6])\b/g)];
+    for (let i = allNumbers.length - 1; i >= 0; i--) {
+        const hit = accept(allNumbers[i][1], '');
+        if (hit) return hit;
     }
 
-    return { column: null, comment: content.substring(0, 100) };
+    return { column: null, comment: '' };
+}
+
+/**
+ * Keeps short trash talk; drops board dumps / chain-of-thought that models leak into "comment".
+ */
+export function sanitizeTrashTalk(comment) {
+    if (!comment || typeof comment !== 'string') return '';
+    let c = comment.trim();
+
+    // Strip markdown fences / board ASCII
+    c = c.replace(/```[\s\S]*?```/g, '').trim();
+
+    const looksLikeAnalysis =
+        /let me analyze/i.test(c) ||
+        /board (state|carefully|is)/i.test(c) ||
+        /row\s*[0-5]\s*:/i.test(c) ||
+        /current board/i.test(c) ||
+        /legal columns/i.test(c) ||
+        /[RY]\s*[.\s]*[RY.\s]{8,}/i.test(c) ||
+        (c.match(/[RY.]/g) || []).length > 12 ||
+        c.includes('0 1 2 3 4 5 6');
+
+    if (looksLikeAnalysis) return '';
+
+    // Prefer a quoted short phrase if present
+    const quoted = c.match(/"([^"]{3,120})"/);
+    if (quoted && !sanitizeTrashTalkLooksBad(quoted[1])) return quoted[1].trim();
+
+    // Truncate to ~2 short sentences
+    c = c.replace(/\s+/g, ' ').trim();
+    if (c.length > 160) c = c.slice(0, 157) + '…';
+    return c;
+}
+
+function sanitizeTrashTalkLooksBad(s) {
+    return /let me analyze|row\s*[0-5]|0 1 2 3 4 5 6/i.test(s);
 }
 
 /**
  * Parses an LLM response for Battleship — extracts a shot coordinate (A1-E5)
  * and comment. Validates that the coordinate is a valid, not-yet-shot cell.
+ *
+ * Late-game models often restate already-shot cells in reasoning; we scan
+ * ALL coordinate candidates and prefer the last valid unshot one / JSON.
  *
  * @param {string} content - Raw LLM response
  * @param {Array} tracking - The shooter's tracking grid (25 cells; null = unshot)
@@ -339,52 +378,61 @@ export function parseBattleshipResponse(content, tracking) {
     const coordToIndex = (coord) => {
         if (typeof coord !== 'string') return -1;
         const c = coord.trim().toUpperCase().replace(/[-\s]/g, '');
-        // "A1" form
         let m = c.match(/^([A-E])([1-5])$/);
         if (m) return ROWS.indexOf(m[1]) * 5 + (parseInt(m[2]) - 1);
-        // "1A" form
         m = c.match(/^([1-5])([A-E])$/);
         if (m) return ROWS.indexOf(m[2]) * 5 + (parseInt(m[1]) - 1);
         return -1;
     };
 
+    const toCoord = (idx) => ROWS[Math.floor(idx / 5)] + COLS[idx % 5];
     const isValidCell = (idx) => idx >= 0 && idx < 25 && tracking[idx] === null;
 
-    // Strategy 1: Direct JSON parse
+    const accept = (raw, comment) => {
+        const idx = coordToIndex(String(raw));
+        if (!isValidCell(idx)) return null;
+        return { coord: toCoord(idx), comment: sanitizeTrashTalk(comment || '') };
+    };
+
+    // 1) Prefer LAST JSON object that has a valid unshot coord
+    const jsonObjects = content.match(/\{[^{}]*\}/g) || [];
+    for (let i = jsonObjects.length - 1; i >= 0; i--) {
+        try {
+            const obj = JSON.parse(jsonObjects[i]);
+            for (const key of ['coord', 'coordinate', 'shot', 'target', 'cell', 'move']) {
+                if (obj[key] !== undefined && obj[key] !== null) {
+                    const hit = accept(obj[key], obj.comment || '');
+                    if (hit) return hit;
+                }
+            }
+        } catch (e) { /* keep looking */ }
+    }
+
+    // 2) Full-content JSON
     try {
-        const obj = JSON.parse(content);
-        if (obj.coord !== undefined && obj.coord !== null) {
-            const idx = coordToIndex(String(obj.coord));
-            if (isValidCell(idx)) return { coord: ROWS[Math.floor(idx / 5)] + COLS[idx % 5], comment: obj.comment || '' };
+        const obj = JSON.parse(content.trim());
+        for (const key of ['coord', 'coordinate', 'shot', 'target', 'cell', 'move']) {
+            if (obj[key] !== undefined && obj[key] !== null) {
+                const hit = accept(obj[key], obj.comment || '');
+                if (hit) return hit;
+            }
         }
     } catch (e) { /* not pure JSON */ }
 
-    // Strategy 2: Extract JSON object from text
-    const jsonMatch = content.match(/\{[\s\S]*?\}/);
-    if (jsonMatch) {
-        try {
-            const obj = JSON.parse(jsonMatch[0]);
-            if (obj.coord !== undefined && obj.coord !== null) {
-                const idx = coordToIndex(String(obj.coord));
-                if (isValidCell(idx)) return { coord: ROWS[Math.floor(idx / 5)] + COLS[idx % 5], comment: obj.comment || '' };
-            }
-        } catch (e) { /* extraction failed */ }
+    // 3) Keyword near a coord — try every match, prefer last valid
+    const kwMatches = [...content.matchAll(/(?:coord|coordinate|shot|attack|fire|target|aim)["\s:=#-]*([A-Ea-e][1-5]|[1-5][A-Ea-e])/gi)];
+    for (let i = kwMatches.length - 1; i >= 0; i--) {
+        const hit = accept(kwMatches[i][1], '');
+        if (hit) return hit;
     }
 
-    // Strategy 3: Keyword-based — "coord": "B3" / "shot at C4" / "attack D2"
-    const kwMatch = content.match(/(?:coord|coordinate|shot|attack|fire|target)["\s:]*([A-E][1-5]|[1-5][A-E])/i);
-    if (kwMatch) {
-        const idx = coordToIndex(kwMatch[1]);
-        if (isValidCell(idx)) return { coord: ROWS[Math.floor(idx / 5)] + COLS[idx % 5], comment: content.substring(0, 100) };
+    // 4) ALL coordinate-like tokens — prefer the LAST valid unshot one
+    //    (early mentions are usually board dumps of already-shot cells)
+    const allCoords = [...content.matchAll(/\b([A-Ea-e][1-5]|[1-5][A-Ea-e])\b/g)];
+    for (let i = allCoords.length - 1; i >= 0; i--) {
+        const hit = accept(allCoords[i][1], '');
+        if (hit) return hit;
     }
 
-    // Strategy 4: Find any coordinate-like token anywhere in the text
-    const anyMatch = content.match(/\b([A-Ea-e][1-5]|[1-5][A-Ea-e])\b/);
-    if (anyMatch) {
-        const idx = coordToIndex(anyMatch[1]);
-        if (isValidCell(idx)) return { coord: ROWS[Math.floor(idx / 5)] + COLS[idx % 5], comment: content.substring(0, 100) };
-    }
-
-    // No valid coordinate found
-    return { coord: null, comment: content.substring(0, 100) };
+    return { coord: null, comment: '' };
 }

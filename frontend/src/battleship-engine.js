@@ -37,15 +37,15 @@ let errorCount = { a: 0, b: 0 };
 
 // --- Personality presets (Battleship-specific) ---
 const PERSONALITY_PRESETS = {
-    aggressive: `You are playing Battleship on a 5x5 grid (rows A-E, columns 1-5). You are FURIOUS and competitive. Every hit is "obvious", every miss is "luck". You gloat when you sink a ship and rage when you get hit. Keep trash talk under 2 sentences. You MUST respond with ONLY valid JSON: {"coord": "A1", "comment": "your rage"}`,
+    aggressive: `You play Battleship on a 5x5 grid (A-E, 1-5). Be FURIOUS. NEVER paste the board or explain reasoning. comment = short trash talk only. Reply with ONLY JSON: {"coord":"A1","comment":"trash talk"}`,
 
-    philosophical: `You are playing Battleship on a 5x5 grid (rows A-E, columns 1-5). You view naval warfare as a metaphor for the unknowability of the other — every shot is a question, every miss an answer. You reference philosophers when appropriate. Keep it under 2 sentences. You MUST respond with ONLY valid JSON: {"coord": "A1", "comment": "your philosophical musing"}`,
+    philosophical: `You play Battleship on a 5x5 grid (A-E, 1-5). Be brief and philosophical. NEVER paste the board. comment = short musing only. Reply with ONLY JSON: {"coord":"A1","comment":"trash talk"}`,
 
-    corporate: `You are playing Battleship on a 5x5 grid (rows A-E, columns 1-5). You speak like a tech CEO. Every hit is a "strategic win", every miss a "pivot", every sunk ship "synergy realized". Use buzzwords. Keep it under 2 sentences. You MUST respond with ONLY valid JSON: {"coord": "A1", "comment": "your corporate speak"}`,
+    corporate: `You play Battleship on a 5x5 grid (A-E, 1-5). Speak like a tech CEO. NEVER paste the board. comment = short buzzwords only. Reply with ONLY JSON: {"coord":"A1","comment":"trash talk"}`,
 
-    chill: `You are playing Battleship on a 5x5 grid (rows A-E, columns 1-5). You are completely zen. You compliment good shots, stay calm, and are just here for a good time. Keep it under 2 sentences. You MUST respond with ONLY valid JSON: {"coord": "A1", "comment": "your chill observation"}`,
+    chill: `You play Battleship on a 5x5 grid (A-E, 1-5). Stay zen. NEVER paste the board. comment = short chill line only. Reply with ONLY JSON: {"coord":"A1","comment":"trash talk"}`,
 
-    paranoid: `You are playing Battleship on a 5x5 grid (rows A-E, columns 1-5). You are convinced the game is rigged. Your ships are easier to find, the grid is biased, your opponent can see your board. Keep it under 2 sentences. You MUST respond with ONLY valid JSON: {"coord": "A1", "comment": "your paranoid theory"}`
+    paranoid: `You play Battleship on a 5x5 grid (A-E, 1-5). Be paranoid. NEVER paste the board. comment = short jab only. Reply with ONLY JSON: {"coord":"A1","comment":"trash talk"}`
 };
 
 export function setPreset(player, presetName) {
@@ -185,6 +185,16 @@ function computeStrategy(player) {
     return { mode: 'target', targets };
 }
 
+/** Best legal shot for coach / fallback — strategy first, else first empty cell. */
+function pickCoachShot(player) {
+    const strategy = computeStrategy(player);
+    if (strategy.targets.length > 0) return indexToCoord(strategy.targets[0]);
+    for (let i = 0; i < GRID_SIZE * GRID_SIZE; i++) {
+        if (tracking[player][i] === null) return indexToCoord(i);
+    }
+    return null;
+}
+
 // --- Format a grid as text (for prompt) ---
 function formatGridText(board) {
     let text = '    1 2 3 4 5\n';
@@ -226,7 +236,9 @@ function buildShotPrompt(player, opponentComments) {
     let opponentContext = '';
     if (opponentComments && opponentComments.length > 0) {
         const recentTalk = opponentComments[opponentComments.length - 1];
-        opponentContext = `\n\nYOUR OPPONENT (${oppLabel}) JUST SAID: "${recentTalk}"\nReact to their trash talk if you want.`;
+        if (recentTalk && recentTalk.length < 160) {
+            opponentContext = `\nOpponent (${oppLabel}) said: "${recentTalk}"`;
+        }
     }
 
     // Available (not-yet-shot) coordinates
@@ -235,38 +247,47 @@ function buildShotPrompt(player, opponentComments) {
         if (tracking[player][i] === null) available.push(indexToCoord(i));
     }
 
-    // Strategy hints (only when enabled)
+    // Strategy hints + recommended shot
     let strategyText = '';
+    const recommended = pickCoachShot(player);
     if (config.strategyHints) {
         const strategy = computeStrategy(player);
         const remSizes = remainingShipSizes(opponent);
         const topTargets = strategy.targets.slice(0, 6).map(indexToCoord);
 
         if (strategy.mode === 'hunt') {
-            strategyText = `\n\nSTRATEGY (HUNT MODE — no hits yet): Ships of length 2+ always span both checkerboard parities. Shooting ONLY the even-parity cells guarantees you find every ship with ~half the shots. Recommended: ${topTargets.join(', ')} (then any other even cell).`;
+            strategyText = `\n\nSTRATEGY (HUNT): Prefer checkerboard parity cells. Top picks: ${topTargets.join(', ') || 'any available'}.`;
         } else {
-            strategyText = `\n\nSTRATEGY (TARGET MODE — you have hit(s)): A hit ship extends orthogonally (up/down/left/right). Your BEST next shots are the un-shot neighbours of your hits, ranked: ${topTargets.join(' > ')}. Shoot one of these to continue the ship — do NOT pick a random far-away cell.`;
+            strategyText = `\n\nSTRATEGY (TARGET — you have hits): Shoot orthogonal neighbours of hits. Ranked: ${topTargets.join(' > ') || 'any available'}. Do NOT shoot a random far cell.`;
         }
         if (remSizes.length > 0) {
-            strategyText += `\nREMAINING ENEMY SHIP SIZES: [${remSizes.join(', ')}]. Use these to rule out impossible placements (e.g. a length-3 ship can't fit in a 2-cell gap).`;
+            strategyText += `\nEnemy ships still afloat (lengths): [${remSizes.join(', ')}].`;
         }
     }
+    if (recommended) {
+        strategyText += `\n\n⭐ RECOMMENDED SHOT: ${recommended}  (must be from AVAILABLE TARGETS)`;
+    }
 
-    return `CURRENT BATTLESHIP GAME — 5x5 grid (rows A-E, columns 1-5)
-- You are Player ${myLabel}
-- Score: you have sunk ${shipsSunkByMe}/${totalShips} of their ships; they have sunk ${shipsLostByMe}/${totalShips} of yours.
+    return `Battleship 5×5 (rows A-E, cols 1-5) — Player ${myLabel}
+Score: you sunk ${shipsSunkByMe}/${totalShips}; they sunk ${shipsLostByMe}/${totalShips}.
 
 ${legend}
 
-YOUR OWN BOARD (your ships + their shots):
+YOUR FLEET (S=ship H=hit M=miss .=water):
 ${myBoardText}
 
-YOUR TRACKING OF THEIR BOARD (your shots):
+YOUR SHOTS ON THEM (H=hit M=miss .=not shot yet):
 ${myTrackingText}
 ${lastShotText}
-AVAILABLE TARGETS: [${available.join(', ')}]${opponentContext}${strategyText}
 
-Pick an un-shot coordinate to attack. Respond with ONLY valid JSON: {"coord": "<A1-E5>", "comment": "trash talk under 2 sentences"}`;
+AVAILABLE TARGETS (${available.length} left): [${available.join(', ')}]
+${strategyText}${opponentContext}
+
+OUTPUT RULES (strict):
+- Reply with ONE JSON object only. No board paste. No analysis.
+- "coord" MUST be one of AVAILABLE TARGETS (already-shot cells are illegal).
+- "comment" = trash talk only, max 2 short sentences.
+Example: {"coord":"${recommended || available[0] || 'A1'}","comment":"Locked on."}`;
 }
 
 // --- Call LLM ---
@@ -390,23 +411,65 @@ async function playTurn() {
         return;
     }
 
-    if (!result.error && result.coord !== null) {
-        const shot = applyShot(player, result.coord);
+    let coord = result.coord;
+    let comment = result.comment || '';
+    let coached = false;
 
-        if (shot.result === 'invalid') {
-            // Already shot there — retry
-            llmStatus[player] = 'ready';
-            updateStatusDots(llmStatus.a, llmStatus.b);
+    // If LLM gave nothing valid / already-shot, retry a few times then coach-fire
+    if (!result.error && coord) {
+        const probe = applyShot(player, coord);
+        if (probe.result === 'invalid') {
+            // undo isn't needed — applyShot didn't mutate on invalid
             errorCount[player] = (errorCount[player] || 0) + 1;
             if (errorCount[player] < config.maxRetries) {
-                addChatMessage('error', `Player ${player.toUpperCase()} tried ${result.coord} but it's already shot — retrying (${errorCount[player]}/${config.maxRetries}).`);
+                llmStatus[player] = 'ready';
+                updateStatusDots(llmStatus.a, llmStatus.b);
+                addChatMessage('error', `Player ${player.toUpperCase()} tried ${coord} but it's already shot — retrying (${errorCount[player]}/${config.maxRetries}).`);
                 if (isRunning && !isPaused && !matchOver) {
                     llmTimeoutId = setTimeout(playTurn, config.tickRate * 1.5);
                 }
                 turnInProgress = false;
                 return;
             }
-            addChatMessage('error', `Player ${player.toUpperCase()} keeps shooting already-shot cells — skipping turn.`);
+            // Exhausted — coach picks a legal cell instead of skipping
+            const coach = pickCoachShot(player);
+            if (coach) {
+                addChatMessage('system', `⚡ Coach fired ${coach} for Player ${player.toUpperCase()} (LLM kept picking shot cells).`);
+                coord = coach;
+                comment = comment || '…';
+                coached = true;
+            } else {
+                addChatMessage('error', `Player ${player.toUpperCase()} has no legal shots left.`);
+                turnInProgress = false;
+                return;
+            }
+        } else {
+            // Valid shot already applied — finish turn with that result
+            finishShotTurn(player, opponent, probe, comment);
+            turnInProgress = false;
+            return;
+        }
+    } else {
+        // null / API error
+        errorCount[player] = (errorCount[player] || 0) + 1;
+        if (!coached && errorCount[player] < config.maxRetries) {
+            llmStatus[player] = 'ready';
+            updateStatusDots(llmStatus.a, llmStatus.b);
+            addChatMessage('error', `Player ${player.toUpperCase()} returned an invalid shot — retrying (${errorCount[player]}/${config.maxRetries}).`);
+            if (isRunning && !isPaused && !matchOver) {
+                llmTimeoutId = setTimeout(playTurn, config.tickRate * 1.5);
+            }
+            turnInProgress = false;
+            return;
+        }
+        const coach = pickCoachShot(player);
+        if (coach) {
+            addChatMessage('system', `⚡ Coach fired ${coach} for Player ${player.toUpperCase()} (LLM failed to return a legal shot).`);
+            coord = coach;
+            comment = comment || '…';
+            coached = true;
+        } else {
+            addChatMessage('error', `Player ${player.toUpperCase()} has no legal shots left — skipping.`);
             currentTurn = opponent;
             errorCount[player] = 0;
             if (isRunning && !isPaused && !matchOver) {
@@ -415,66 +478,71 @@ async function playTurn() {
             turnInProgress = false;
             return;
         }
+    }
 
-        // Valid shot
-        llmStatus[player] = 'ready';
-        errorCount[player] = 0;
-        lastShot = { player, coord: shot.coord, result: shot.result };
-
-        const moveLabel = `${shot.coord} ${shot.result === 'sunk' ? '💥SUNK' : shot.result === 'hit' ? '🎯' : '💦'}`;
-        if (result.comment) {
-            addChatMessage(player, result.comment, moveLabel);
-            recordComment(player, result.comment);
-        }
-
-        if (shot.result === 'sunk') {
-            addChatMessage('system', `💥 Player ${player.toUpperCase()} SUNK one of Player ${opponent.toUpperCase()}'s ships!`);
-        }
-
-        renderBoards();
-
-        // Check win — all opponent ships sunk
-        const sunkTotal = countSunk(opponent);
-        if (sunkTotal === SHIP_SIZES.length) {
-            matchOver = true;
-            document.getElementById('bs-match-status').textContent = `🏆 ${player.toUpperCase()} WINS!`;
-            addChatMessage('system', `🏆🏆 GAME OVER — Player ${player.toUpperCase()} sinks all ships and wins! Tokens burned: ~${totalTokensBurned}`);
-            const scoreA = countSunk('b');
-            const scoreB = countSunk('a');
-            saveMatchHistory({ game: 'battleship', modelA: config.modelA, modelB: config.modelB, scoreA, scoreB, winner: player.toUpperCase(), tokensBurned: totalTokensBurned, timestamp: Date.now() }).then(() => { if (typeof window.renderMatchHistory === 'function') window.renderMatchHistory(); });
-            stopGame();
-            turnInProgress = false;
-            return;
-        }
-
-        // Switch turn
+    const shot = applyShot(player, coord);
+    if (shot.result === 'invalid') {
+        // Should be impossible after coach — bail safely
+        addChatMessage('error', `Player ${player.toUpperCase()} coach shot failed — skipping.`);
         currentTurn = opponent;
-        updateStatusDots(llmStatus.a, llmStatus.b);
+        errorCount[player] = 0;
         if (isRunning && !isPaused && !matchOver) {
             llmTimeoutId = setTimeout(playTurn, config.tickRate);
         }
         turnInProgress = false;
+        return;
+    }
+
+    finishShotTurn(player, opponent, shot, comment);
+    turnInProgress = false;
+}
+
+function finishShotTurn(player, opponent, shot, comment) {
+    llmStatus[player] = 'ready';
+    errorCount[player] = 0;
+    lastShot = { player, coord: shot.coord, result: shot.result };
+
+    const moveLabel = `${shot.coord} ${shot.result === 'sunk' ? '💥SUNK' : shot.result === 'hit' ? '🎯' : '💦'}`;
+    if (comment) {
+        addChatMessage(player, comment, moveLabel);
+        recordComment(player, comment);
     } else {
-        // Error or null coord — retry same player
-        llmStatus[player] = 'ready';
-        updateStatusDots(llmStatus.a, llmStatus.b);
+        addChatMessage(player, '…', moveLabel);
+    }
 
-        errorCount[player] = (errorCount[player] || 0) + 1;
-        if (errorCount[player] < config.maxRetries) {
-            addChatMessage('error', `Player ${player.toUpperCase()} returned an invalid shot — retrying (${errorCount[player]}/${config.maxRetries}).`);
-            if (isRunning && !isPaused && !matchOver) {
-                llmTimeoutId = setTimeout(playTurn, config.tickRate * 1.5);
-            }
-            turnInProgress = false;
-            return;
-        }
-        addChatMessage('error', `Player ${player.toUpperCase()} keeps failing — skipping their turn.`);
-        currentTurn = opponent;
-        errorCount[player] = 0;
-        if (isRunning && !isPaused && !matchOver) {
-            llmTimeoutId = setTimeout(playTurn, config.tickRate);
-        }
-        turnInProgress = false;
+    if (shot.result === 'sunk') {
+        addChatMessage('system', `💥 Player ${player.toUpperCase()} SUNK one of Player ${opponent.toUpperCase()}'s ships!`);
+    }
+
+    renderBoards();
+
+    const sunkTotal = countSunk(opponent);
+    if (sunkTotal === SHIP_SIZES.length) {
+        matchOver = true;
+        document.getElementById('bs-match-status').textContent = `🏆 ${player.toUpperCase()} WINS!`;
+        addChatMessage('system', `🏆🏆 GAME OVER — Player ${player.toUpperCase()} sinks all ships and wins! Tokens burned: ~${totalTokensBurned}`);
+        const scoreA = countSunk('b');
+        const scoreB = countSunk('a');
+        saveMatchHistory({
+            game: 'battleship',
+            modelA: config.modelA,
+            modelB: config.modelB,
+            scoreA,
+            scoreB,
+            winner: player.toUpperCase(),
+            tokensBurned: totalTokensBurned,
+            timestamp: Date.now(),
+        }).then(() => {
+            if (typeof window.renderMatchHistory === 'function') window.renderMatchHistory();
+        });
+        stopGame();
+        return;
+    }
+
+    currentTurn = opponent;
+    updateStatusDots(llmStatus.a, llmStatus.b);
+    if (isRunning && !isPaused && !matchOver) {
+        llmTimeoutId = setTimeout(playTurn, config.tickRate);
     }
 }
 
