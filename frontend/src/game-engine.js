@@ -10,7 +10,7 @@
 // the *previous* tick (already recorded in chat history).
 
 import { llmChat, parseLLMResponse, saveMatchHistory, readOpenRouterRouting, openRouterOptsFromConfig } from './llm-client.js';
-import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels } from './chat.js';
+import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels, showMatchHeader, hideMatchHeader } from './chat.js';
 
 // --- State ---
 let config = {};
@@ -590,6 +590,7 @@ export function startMatch() {
     llmTickInFlight = false;
     clearHistory();
     setPlayerModels(config.modelA, config.modelB);
+    showMatchHeader('pong', `first to ${config.maxScore}`);
 
     document.getElementById('setup-panel').style.display = 'none';
     document.getElementById('arena').style.display = 'flex';
@@ -659,6 +660,7 @@ export function stopGame() {
 export function newMatch() {
     stopGame();
     isPaused = false;
+    hideMatchHeader();
     document.getElementById('arena').style.display = 'none';
     document.getElementById('setup-panel').style.display = 'flex';
 }

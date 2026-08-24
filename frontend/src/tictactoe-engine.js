@@ -11,7 +11,7 @@
 // Multiple games can be played (best-of series).
 
 import { llmChat, parseTTTResponse, saveMatchHistory, readOpenRouterRouting, openRouterOptsFromConfig } from './llm-client.js';
-import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels } from './chat.js';
+import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels, showMatchHeader, hideMatchHeader, updateMatchHeaderRules } from './chat.js';
 
 // --- State ---
 let config = {};
@@ -228,6 +228,7 @@ function renderBoard() {
             status.textContent = `🏆 DONE`;
         } else {
             status.textContent = `G${gameNumber}/${config.bestOf}`;
+            updateMatchHeaderRules(`best of ${config.bestOf} · game ${gameNumber}`);
         }
     }
 }
@@ -414,6 +415,7 @@ export function startMatch() {
     resetErrorCount();
     clearHistory();
     setPlayerModels(config.modelA, config.modelB);
+    showMatchHeader('tictactoe', `best of ${config.bestOf} · game 1`);
 
     document.getElementById('setup-panel').style.display = 'none';
     document.getElementById('arena').style.display = 'flex';
@@ -474,6 +476,7 @@ export function stopGame() {
 export function newMatch() {
     stopGame();
     isPaused = false;
+    hideMatchHeader();
     document.getElementById('arena').style.display = 'none';
     document.getElementById('setup-panel').style.display = 'flex';
 }

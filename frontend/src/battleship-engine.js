@@ -12,7 +12,7 @@
 // Ships: one length-3 and two length-2 (total 7 cells).
 
 import { llmChat, parseBattleshipResponse, saveMatchHistory, readOpenRouterRouting, openRouterOptsFromConfig } from './llm-client.js';
-import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels } from './chat.js';
+import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels, showMatchHeader, hideMatchHeader } from './chat.js';
 
 // --- Constants ---
 const GRID_SIZE = 5;
@@ -584,6 +584,7 @@ export function startMatch() {
     resetErrorCount();
     clearHistory();
     setPlayerModels(config.modelA, config.modelB);
+    showMatchHeader('battleship', '5×5 · sink all ships');
 
     document.getElementById('setup-panel').style.display = 'none';
     document.getElementById('arena').style.display = 'flex';
@@ -649,6 +650,7 @@ export function stopGame() {
 export function newMatch() {
     stopGame();
     isPaused = false;
+    hideMatchHeader();
     document.getElementById('arena').style.display = 'none';
     document.getElementById('setup-panel').style.display = 'flex';
 }

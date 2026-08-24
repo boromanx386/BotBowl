@@ -8,7 +8,7 @@
 //   JSON: {"column": 0-6, "comment": "trash talk"}
 
 import { llmChat, parseConnect4Response, saveMatchHistory, readOpenRouterRouting, openRouterOptsFromConfig } from './llm-client.js';
-import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels } from './chat.js';
+import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels, showMatchHeader, hideMatchHeader, updateMatchHeaderRules } from './chat.js';
 
 const ROWS = 6;
 const COLS = 7;
@@ -451,7 +451,10 @@ function renderBoard() {
     const status = document.getElementById('c4-match-status');
     if (sbA) sbA.textContent = seriesScores.a;
     if (sbB) sbB.textContent = seriesScores.b;
-    if (status && !matchOver) status.textContent = `G${gameNumber}/${config.bestOf}`;
+    if (status && !matchOver) {
+        status.textContent = `G${gameNumber}/${config.bestOf}`;
+        updateMatchHeaderRules(`best of ${config.bestOf} · game ${gameNumber}`);
+    }
 }
 
 function startNextGame() {
@@ -659,6 +662,7 @@ export function startMatch() {
     resetErrorCount();
     clearHistory();
     setPlayerModels(config.modelA, config.modelB);
+    showMatchHeader('connect4', `best of ${config.bestOf} · game 1`);
 
     showArena();
     document.getElementById('chat-log').innerHTML = '';
@@ -714,6 +718,7 @@ export function stopGame() {
 export function newMatch() {
     stopGame();
     isPaused = false;
+    hideMatchHeader();
     document.getElementById('arena').style.display = 'none';
     document.getElementById('setup-panel').style.display = 'flex';
 }

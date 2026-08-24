@@ -164,14 +164,30 @@
 
     <!-- GAME ARENA -->
     <div id="arena">
+        <div id="arena-main">
+            <div id="match-header" class="match-header" hidden>
+                <span id="match-header-game">🏓 Pong</span>
+                <span class="match-header-dot">·</span>
+                <span id="match-header-rules">first to 5</span>
+                <span class="match-header-dot">·</span>
+                <span id="match-header-tokens">~0 tokens</span>
+            </div>
+
         <!-- PONG GAME -->
         <div id="pong-game-container" class="game-container">
-            <div id="scoreboard">
-                <span class="score-a" id="score-a">0</span>
-                <span class="player-model" id="player-model-a"></span>
-                <span style="color:var(--color-text-secondary); font-size:0.9rem;" id="match-status">VS</span>
-                <span class="score-b" id="score-b">0</span>
-                <span class="player-model" id="player-model-b"></span>
+            <div class="scoreboard">
+                <div class="score-side score-side-a">
+                    <div class="player-model player-model-a" title=""></div>
+                    <div class="score-value score-a" id="score-a">0</div>
+                </div>
+                <div class="score-center">
+                    <span class="score-vs">VS</span>
+                    <span class="match-status" id="match-status">—</span>
+                </div>
+                <div class="score-side score-side-b">
+                    <div class="player-model player-model-b" title=""></div>
+                    <div class="score-value score-b" id="score-b">0</div>
+                </div>
             </div>
             <canvas id="pong-canvas" width="700" height="500"></canvas>
             <div id="game-controls">
@@ -184,12 +200,19 @@
 
         <!-- TIC-TAC-TOE GAME -->
         <div id="ttt-game-container" class="game-container" style="display:none;">
-            <div id="scoreboard">
-                <span class="score-a" id="ttt-score-a">0</span>
-                <span class="player-model" id="player-model-a"></span>
-                <span style="color:var(--color-text-secondary); font-size:0.9rem;" id="ttt-match-status">G1/3</span>
-                <span class="score-b" id="ttt-score-b">0</span>
-                <span class="player-model" id="player-model-b"></span>
+            <div class="scoreboard">
+                <div class="score-side score-side-a">
+                    <div class="player-model player-model-a" title=""></div>
+                    <div class="score-value score-a" id="ttt-score-a">0</div>
+                </div>
+                <div class="score-center">
+                    <span class="score-vs">VS</span>
+                    <span class="match-status" id="ttt-match-status">G1/3</span>
+                </div>
+                <div class="score-side score-side-b">
+                    <div class="player-model player-model-b" title=""></div>
+                    <div class="score-value score-b" id="ttt-score-b">0</div>
+                </div>
             </div>
             <div id="ttt-board">
                 <div class="ttt-cell" id="ttt-cell-0"></div>
@@ -212,12 +235,19 @@
 
         <!-- BATTLESHIP GAME -->
         <div id="battleship-game-container" class="game-container" style="display:none;">
-            <div id="scoreboard">
-                <span class="score-a" id="bs-score-a">0</span>
-                <span class="player-model" id="player-model-a"></span>
-                <span style="color:var(--color-text-secondary); font-size:0.9rem;" id="bs-match-status">⚓</span>
-                <span class="score-b" id="bs-score-b">0</span>
-                <span class="player-model" id="player-model-b"></span>
+            <div class="scoreboard">
+                <div class="score-side score-side-a">
+                    <div class="player-model player-model-a" title=""></div>
+                    <div class="score-value score-a" id="bs-score-a">0</div>
+                </div>
+                <div class="score-center">
+                    <span class="score-vs">VS</span>
+                    <span class="match-status" id="bs-match-status">⚓</span>
+                </div>
+                <div class="score-side score-side-b">
+                    <div class="player-model player-model-b" title=""></div>
+                    <div class="score-value score-b" id="bs-score-b">0</div>
+                </div>
             </div>
             <div id="bs-boards">
                 <div class="bs-board-wrap">
@@ -239,12 +269,19 @@
 
         <!-- CONNECT 4 GAME -->
         <div id="connect4-game-container" class="game-container" style="display:none;">
-            <div id="scoreboard">
-                <span class="score-a" id="c4-score-a">0</span>
-                <span class="player-model" id="player-model-a"></span>
-                <span style="color:var(--color-text-secondary); font-size:0.9rem;" id="c4-match-status">G1/3</span>
-                <span class="score-b" id="c4-score-b">0</span>
-                <span class="player-model" id="player-model-b"></span>
+            <div class="scoreboard">
+                <div class="score-side score-side-a">
+                    <div class="player-model player-model-a" title=""></div>
+                    <div class="score-value score-a" id="c4-score-a">0</div>
+                </div>
+                <div class="score-center">
+                    <span class="score-vs">VS</span>
+                    <span class="match-status" id="c4-match-status">G1/3</span>
+                </div>
+                <div class="score-side score-side-b">
+                    <div class="player-model player-model-b" title=""></div>
+                    <div class="score-value score-b" id="c4-score-b">0</div>
+                </div>
             </div>
             <div id="c4-col-headers">
                 <div class="c4-col-hdr" id="c4-col-0">0</div>
@@ -264,6 +301,8 @@
             </div>
         </div>
 
+        </div>
+
         <div id="chat-panel">
             <div id="chat-header">
                 <span>💬 Trash Talk</span>
@@ -271,8 +310,16 @@
             </div>
             <div id="chat-log"></div>
             <div id="status-bar">
-                <span><span class="status-dot dot-ready" id="dot-a"></span>Player A: <span id="status-a">Ready</span></span>
-                <span><span class="status-dot dot-ready" id="dot-b"></span>Player B: <span id="status-b">Ready</span></span>
+                <span class="status-player status-player-a">
+                    <span class="status-dot dot-ready-a" id="dot-a"></span>
+                    <span class="status-model" id="status-model-a">—</span>
+                    <span class="status-text" id="status-a">Ready</span>
+                </span>
+                <span class="status-player status-player-b">
+                    <span class="status-dot dot-ready-b" id="dot-b"></span>
+                    <span class="status-model" id="status-model-b">—</span>
+                    <span class="status-text" id="status-b">Ready</span>
+                </span>
             </div>
         </div>
     </div>
