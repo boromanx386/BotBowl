@@ -71,12 +71,18 @@ export function showMatchHeader(game, rules) {
     if (rulesEl) rulesEl.textContent = rules || '';
     if (tokensEl) tokensEl.textContent = '~0 tokens';
     if (header) header.hidden = false;
+
+    // Broadcast: LIVE badge on
+    const badge = document.getElementById('match-live-badge');
+    if (badge) badge.hidden = false;
 }
 
 /** Hide match header when returning to setup. */
 export function hideMatchHeader() {
     const header = document.getElementById('match-header');
     if (header) header.hidden = true;
+    const badge = document.getElementById('match-live-badge');
+    if (badge) badge.hidden = true;
 }
 
 /** Update rules/detail line (e.g. "best of 3 · game 2"). */
@@ -193,4 +199,43 @@ export function updateStatusDots(statusA, statusB) {
     if (dotB) dotB.className = `status-dot ${clsB.b}`;
     if (sA) sA.textContent = statusTexts[statusA] || 'Ready';
     if (sB) sB.textContent = statusTexts[statusB] || 'Ready';
+
+    // Broadcast: glow on the active/thinking player plate
+    // Only target the VISIBLE game container (score-side exists per game)
+    const visible = document.querySelector('.game-container:not([style*="display: none"])');
+    const sideA = visible ? visible.querySelector('.score-side-a') : null;
+    const sideB = visible ? visible.querySelector('.score-side-b') : null;
+    if (sideA) {
+        sideA.classList.toggle('plate-thinking', statusA === 'thinking');
+        sideA.classList.toggle('plate-active', statusA === 'ready');
+    }
+    if (sideB) {
+        sideB.classList.toggle('plate-thinking', statusB === 'thinking');
+        sideB.classList.toggle('plate-active', statusB === 'ready');
+    }
+}
+
+// --- Winner overlay (broadcast style) ---
+
+/** Shows a fullscreen winner overlay. */
+export function showWinnerOverlay({ title, score, detail }) {
+    const overlay = document.getElementById('winner-overlay');
+    if (!overlay) return;
+    const t = document.getElementById('winner-overlay-title');
+    const s = document.getElementById('winner-overlay-score');
+    const d = document.getElementById('winner-overlay-detail');
+    if (t) t.textContent = title || 'MATCH OVER';
+    if (s) s.textContent = score || '';
+    if (d) d.textContent = detail || '';
+    overlay.hidden = false;
+    // restart fade animation
+    overlay.style.animation = 'none';
+    void overlay.offsetWidth;
+    overlay.style.animation = '';
+}
+
+/** Hides the winner overlay. */
+export function hideWinnerOverlay() {
+    const overlay = document.getElementById('winner-overlay');
+    if (overlay) overlay.hidden = true;
 }

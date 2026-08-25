@@ -8,7 +8,7 @@
 //   JSON: {"column": 0-6, "comment": "trash talk"}
 
 import { llmChat, parseConnect4Response, saveMatchHistory, readOpenRouterRouting, openRouterOptsFromConfig } from './llm-client.js';
-import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels, showMatchHeader, hideMatchHeader, updateMatchHeaderRules } from './chat.js';
+import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels, showMatchHeader, hideMatchHeader, updateMatchHeaderRules, showWinnerOverlay, hideWinnerOverlay } from './chat.js';
 
 const ROWS = 6;
 const COLS = 7;
@@ -533,9 +533,11 @@ function endSeries(seriesWinner) {
     if (seriesWinner === 'TIE') {
         document.getElementById('c4-match-status').textContent = `🤝 TIED!`;
         addChatMessage('system', `🤝 SERIES TIED — ${seriesScores.a}-${seriesScores.b} with ${seriesScores.draws} draws. Tokens burned: ~${totalTokensBurned}`);
+        showWinnerOverlay({ title: `🤝 SERIES TIED`, score: `${seriesScores.a} – ${seriesScores.b}`, detail: `${config.modelA} vs ${config.modelB}. ~${totalTokensBurned.toLocaleString()} tokens burned.` });
     } else {
         document.getElementById('c4-match-status').textContent = `🏆 ${seriesWinner} WINS!`;
         addChatMessage('system', `🏆🏆 SERIES OVER — Player ${seriesWinner} wins ${seriesScores.a}-${seriesScores.b} (draws: ${seriesScores.draws})! Tokens burned: ~${totalTokensBurned}`);
+        showWinnerOverlay({ title: `🏆 PLAYER ${seriesWinner} WINS THE SERIES`, score: `${seriesScores.a} – ${seriesScores.b}`, detail: `${config.modelA} vs ${config.modelB}. ~${totalTokensBurned.toLocaleString()} tokens burned.` });
     }
     saveMatchHistory({
         game: 'connect4',

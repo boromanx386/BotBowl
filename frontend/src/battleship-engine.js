@@ -12,7 +12,7 @@
 // Ships: one length-3 and two length-2 (total 7 cells).
 
 import { llmChat, parseBattleshipResponse, saveMatchHistory, readOpenRouterRouting, openRouterOptsFromConfig } from './llm-client.js';
-import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels, showMatchHeader, hideMatchHeader } from './chat.js';
+import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels, showMatchHeader, hideMatchHeader, showWinnerOverlay, hideWinnerOverlay } from './chat.js';
 
 // --- Constants ---
 const GRID_SIZE = 5;
@@ -488,6 +488,7 @@ function finishShotTurn(player, opponent, shot, comment) {
         document.getElementById('bs-match-status').textContent = `🏆 ${player.toUpperCase()} WINS!`;
         addChatMessage('system', `🏆🏆 GAME OVER — Player ${player.toUpperCase()} sinks all ships and wins! Tokens burned: ~${totalTokensBurned}`);
         const scoreA = countSunk('b');
+        showWinnerOverlay({ title: `🏆 PLAYER ${player.toUpperCase()} WINS`, score: `${scoreA} – ${countSunk('a')}`, detail: `${config.modelA} vs ${config.modelB}. ~${totalTokensBurned.toLocaleString()} tokens burned.` });
         const scoreB = countSunk('a');
         saveMatchHistory({
             game: 'battleship',

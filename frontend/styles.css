@@ -365,16 +365,91 @@ h1 {
     min-width: 0;
 }
 
+/* WINNER OVERLAY */
+#winner-overlay[hidden] { display: none !important; }
+#winner-overlay:not([hidden]) { display: flex; }
+
+#winner-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    align-items: center;
+    justify-content: center;
+    background: rgba(5, 8, 16, 0.78);
+    backdrop-filter: blur(6px);
+    opacity: 0;
+    animation: overlayFadeIn 0.35s ease forwards;
+}
+
+@keyframes overlayFadeIn {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+}
+
+.winner-overlay-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 34px 56px;
+    background: var(--color-bg-secondary);
+    border: 1px solid var(--color-border);
+    border-radius: 16px;
+    box-shadow: 0 0 60px rgba(0, 220, 130, 0.18), 0 20px 60px rgba(0, 0, 0, 0.6);
+    text-align: center;
+    transform: translateY(14px);
+    animation: overlayCardIn 0.4s 0.1s ease forwards;
+}
+
+@keyframes overlayCardIn {
+    from { transform: translateY(14px) scale(0.96); opacity: 0; }
+    to   { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+.winner-overlay-trophy {
+    font-size: 3.2rem;
+    filter: drop-shadow(0 0 14px rgba(255, 215, 0, 0.5));
+    animation: trophyPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes trophyPulse {
+    0%, 100% { transform: scale(1); }
+    50%      { transform: scale(1.08); }
+}
+
+.winner-overlay-title {
+    font-size: 1.9rem;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+.winner-overlay-score {
+    font-size: 2.2rem;
+    font-weight: 800;
+    color: var(--color-accent);
+}
+
+.winner-overlay-detail {
+    font-size: 0.85rem;
+    color: var(--color-text-secondary);
+    max-width: 340px;
+}
+
+.winner-overlay-btn {
+    margin-top: 12px;
+}
+
 .match-header {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
-    padding: 8px 14px;
+    gap: 8px;
+    padding: 12px 18px;
     background: var(--color-bg-secondary);
     border: 1px solid var(--color-border);
     border-radius: var(--border-radius);
-    font-size: 0.75rem;
+    font-size: 1.1rem;
     color: var(--color-text-secondary);
     max-width: 700px;
     width: 100%;
@@ -384,16 +459,19 @@ h1 {
     color: var(--color-text-primary);
     font-weight: bold;
     letter-spacing: 0.5px;
+    font-size: 1.25rem;
 }
 
 #match-header-rules {
     color: var(--color-text-secondary);
+    font-weight: 600;
 }
 
 #match-header-tokens {
     color: var(--color-ball);
     margin-left: auto;
-    font-size: 0.7rem;
+    font-size: 1rem;
+    font-weight: 600;
 }
 
 .match-header-dot {
@@ -832,6 +910,96 @@ h1 {
 .score-side-b .player-model {
     color: var(--color-accent-player-b);
     opacity: 0.9;
+}
+
+/* ===================================================================
+   BROADCAST OVERLAY (esports style)
+   =================================================================== */
+.live-badge {
+    background: #e02424;
+    color: #fff;
+    font-size: 0.7rem;
+    font-weight: bold;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    padding: 2px 10px;
+    border-radius: 4px;
+    animation: live-pulse 1.2s ease-in-out infinite;
+    box-shadow: 0 0 10px rgba(224, 36, 36, 0.55);
+}
+
+@keyframes live-pulse {
+    0%, 100% { opacity: 1; box-shadow: 0 0 10px rgba(224, 36, 36, 0.55); }
+    50% { opacity: 0.55; box-shadow: 0 0 4px rgba(224, 36, 36, 0.25); }
+}
+
+/* Player name plates */
+.player-model {
+    font-size: 0.8rem;
+    font-weight: 600;
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 4px 12px;
+    border-radius: 14px;
+    border: 1px solid transparent;
+    background: rgba(30, 30, 40, 0.6);
+    transition: all 0.25s ease;
+    letter-spacing: 0.3px;
+}
+
+/* Active player plate — turn glow */
+.score-side-a.plate-active .player-model {
+    border-color: var(--color-accent-player-a);
+    box-shadow: 0 0 12px rgba(80, 250, 123, 0.35);
+    background: rgba(80, 250, 123, 0.08);
+}
+
+.score-side-b.plate-active .player-model {
+    border-color: var(--color-accent-player-b);
+    box-shadow: 0 0 12px rgba(255, 92, 163, 0.35);
+    background: rgba(255, 92, 163, 0.08);
+}
+
+/* Thinking player plate — strong pulse */
+.score-side-a.plate-thinking .player-model {
+    border-color: var(--color-accent-player-a);
+    animation: plate-think-a 0.9s ease-in-out infinite;
+}
+
+.score-side-b.plate-thinking .player-model {
+    border-color: var(--color-accent-player-b);
+    animation: plate-think-b 0.9s ease-in-out infinite;
+}
+
+@keyframes plate-think-a {
+    0%, 100% { box-shadow: 0 0 6px rgba(80, 250, 123, 0.2); }
+    50% { box-shadow: 0 0 22px rgba(80, 250, 123, 0.7); }
+}
+
+@keyframes plate-think-b {
+    0%, 100% { box-shadow: 0 0 6px rgba(255, 92, 163, 0.2); }
+    50% { box-shadow: 0 0 22px rgba(255, 92, 163, 0.7); }
+}
+
+/* Bigger broadcast scores */
+.score-value {
+    font-size: 3rem;
+    font-weight: 800;
+    line-height: 1;
+    text-shadow: 0 0 18px currentColor;
+}
+
+.score-vs {
+    font-size: 0.75rem;
+    letter-spacing: 3px;
+    font-weight: 700;
+}
+
+.match-status {
+    font-size: 0.95rem;
+    font-weight: 600;
 }
 
 /* ===================================================================

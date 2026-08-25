@@ -10,7 +10,7 @@
 // the *previous* tick (already recorded in chat history).
 
 import { llmChat, parseLLMResponse, saveMatchHistory, readOpenRouterRouting, openRouterOptsFromConfig } from './llm-client.js';
-import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels, showMatchHeader, hideMatchHeader } from './chat.js';
+import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, getRecentComments, clearHistory, setPlayerModels, showMatchHeader, hideMatchHeader, showWinnerOverlay, hideWinnerOverlay } from './chat.js';
 
 // --- State ---
 let config = {};
@@ -180,6 +180,7 @@ function onPointScored(scorer) {
         document.getElementById('match-status').textContent = '🏆 A WINS!';
         addChatMessage('system', `🏆 MATCH OVER — Player A wins ${gameState.paddleA.score}-${gameState.paddleB.score}! Total tokens burned: ~${totalTokensBurned}`);
         saveMatchHistory({ game: 'pong', modelA: config.modelA, modelB: config.modelB, scoreA: gameState.paddleA.score, scoreB: gameState.paddleB.score, winner: 'A', tokensBurned: totalTokensBurned, timestamp: Date.now() }).then(() => { if (typeof window.renderMatchHistory === 'function') window.renderMatchHistory(); });
+        showWinnerOverlay({ title: `🏆 PLAYER A WINS`, score: `${gameState.paddleA.score} – ${gameState.paddleB.score}`, detail: `Match over. ~${totalTokensBurned.toLocaleString()} tokens burned.` });
         stopGame();
         return;
     }
@@ -189,6 +190,7 @@ function onPointScored(scorer) {
         document.getElementById('match-status').textContent = '🏆 B WINS!';
         addChatMessage('system', `🏆 MATCH OVER — Player B wins ${gameState.paddleB.score}-${gameState.paddleA.score}! Total tokens burned: ~${totalTokensBurned}`);
         saveMatchHistory({ game: 'pong', modelA: config.modelA, modelB: config.modelB, scoreA: gameState.paddleA.score, scoreB: gameState.paddleB.score, winner: 'B', tokensBurned: totalTokensBurned, timestamp: Date.now() }).then(() => { if (typeof window.renderMatchHistory === 'function') window.renderMatchHistory(); });
+        showWinnerOverlay({ title: `🏆 PLAYER B WINS`, score: `${gameState.paddleB.score} – ${gameState.paddleA.score}`, detail: `Match over. ~${totalTokensBurned.toLocaleString()} tokens burned.` });
         stopGame();
         return;
     }

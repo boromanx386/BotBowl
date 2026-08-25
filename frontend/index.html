@@ -164,6 +164,16 @@
 
     <!-- GAME ARENA -->
     <div id="arena">
+        <!-- WINNER OVERLAY -->
+        <div id="winner-overlay" class="winner-overlay" hidden>
+            <div class="winner-overlay-card">
+                <div id="winner-overlay-trophy" class="winner-overlay-trophy">🏆</div>
+                <div id="winner-overlay-title" class="winner-overlay-title">PLAYER A WINS</div>
+                <div id="winner-overlay-score" class="winner-overlay-score">3 – 2</div>
+                <div id="winner-overlay-detail" class="winner-overlay-detail"></div>
+                <button class="game-btn winner-overlay-btn" id="btn-overlay-dismiss">Continue</button>
+            </div>
+        </div>
         <div id="arena-main">
             <div id="match-header" class="match-header" hidden>
                 <span id="match-header-game">🏓 Pong</span>
@@ -171,6 +181,7 @@
                 <span id="match-header-rules">first to 5</span>
                 <span class="match-header-dot">·</span>
                 <span id="match-header-tokens">~0 tokens</span>
+                <span id="match-live-badge" class="live-badge" hidden>LIVE</span>
             </div>
 
         <!-- PONG GAME -->
@@ -364,6 +375,7 @@
         import { startMatch as c4Start, pauseMatch as c4Pause, resumeMatch as c4Resume, resetMatch as c4Reset, newMatch as c4New, setPreset as c4SetPreset } from './src/connect4-engine.js';
         import { saveConfig, loadConfig, loadMatchHistory, computeLeaderboard } from './src/llm-client.js';
         import { initProviders, pinModelsFromSetup } from './src/providers.js';
+        import { hideWinnerOverlay } from './src/chat.js';
 
         // --- Current game state ---
         let currentGame = 'pong';
@@ -447,6 +459,22 @@
         document.getElementById('c4-btn-resume').addEventListener('click', () => currentEngine.resume());
         document.getElementById('c4-btn-reset').addEventListener('click', () => currentEngine.reset());
         document.getElementById('c4-btn-new').addEventListener('click', () => currentEngine.new());
+
+        // --- Winner overlay dismiss ---
+        document.getElementById('btn-overlay-dismiss').addEventListener('click', () => hideWinnerOverlay());
+        // Dismiss on click anywhere outside card
+        document.getElementById('winner-overlay').addEventListener('click', (e) => {
+            if (e.target.id === 'winner-overlay') hideWinnerOverlay();
+        });
+        // Hide overlay whenever a new match starts (all engines call start via currentEngine)
+        const _overlayHideStart = (fn) => (...args) => { hideWinnerOverlay(); return fn(...args); };
+        ['btn-start', 'ttt-btn-start', 'bs-btn-start', 'c4-btn-start'].forEach(btnId => {
+            const btn = document.getElementById(btnId);
+            if (btn) {
+                const orig = btn.onclick || (() => currentEngine.start());
+                btn.onclick = function (e) { hideWinnerOverlay(); return orig.call(this, e); };
+            }
+        });
 
         // --- Wire up preset buttons ---
         document.querySelectorAll('.preset-btn').forEach(btn => {
