@@ -305,20 +305,24 @@ export function parseTTTResponse(content, board) {
 }
 
 /**
- * Parses an LLM response for Connect 4 — extracts a column (0-6) and comment.
+ * Parses an LLM response for Connect 4 — extracts a column (0-6), comment, and optional analysis.
  * Validates that the column is not full. Strips board-analysis dumps from comments.
  *
  * @param {string} content - Raw LLM response
  * @param {number[]} legalColumns - Columns that still have space
- * @returns {{column: number|null, comment: string}}
+ * @returns {{column: number|null, comment: string, analysis: string}}
  */
 export function parseConnect4Response(content, legalColumns) {
     const legal = new Set(legalColumns);
 
-    const accept = (col, comment) => {
+    const accept = (col, comment, analysis) => {
         const n = parseInt(col, 10);
         if (!isNaN(n) && legal.has(n)) {
-            return { column: n, comment: sanitizeTrashTalk(comment || '') };
+            return {
+                column: n,
+                comment: sanitizeTrashTalk(comment || ''),
+                analysis: sanitizeAnalysis(analysis || ''),
+            };
         }
         return null;
     };
@@ -330,19 +334,19 @@ export function parseConnect4Response(content, legalColumns) {
             const obj = JSON.parse(jsonObjects[i]);
             for (const key of ['column', 'col', 'move']) {
                 if (obj[key] !== undefined && obj[key] !== null) {
-                    const hit = accept(obj[key], obj.comment || '');
+                    const hit = accept(obj[key], obj.comment || '', obj.analysis || obj.reason || '');
                     if (hit) return hit;
                 }
             }
         } catch (e) { /* keep looking */ }
     }
 
-    // Full-content JSON
+    // Full-content JSON (handles pretty-printed / multi-line)
     try {
         const obj = JSON.parse(content.trim());
         for (const key of ['column', 'col', 'move']) {
             if (obj[key] !== undefined && obj[key] !== null) {
-                const hit = accept(obj[key], obj.comment || '');
+                const hit = accept(obj[key], obj.comment || '', obj.analysis || obj.reason || '');
                 if (hit) return hit;
             }
         }
@@ -351,18 +355,27 @@ export function parseConnect4Response(content, legalColumns) {
     // Keyword — "column 3" / "col: 2" / "drop in 4"
     const kwMatch = content.match(/(?:column|col|drop|play|move)["\s:=#-]*([0-6])/i);
     if (kwMatch) {
-        const hit = accept(kwMatch[1], '');
+        const hit = accept(kwMatch[1], '', '');
         if (hit) return hit;
     }
 
     // Last standalone digit 0-6 that is legal (prefer end of response)
     const allNumbers = [...content.matchAll(/\b([0-6])\b/g)];
     for (let i = allNumbers.length - 1; i >= 0; i--) {
-        const hit = accept(allNumbers[i][1], '');
+        const hit = accept(allNumbers[i][1], '', '');
         if (hit) return hit;
     }
 
-    return { column: null, comment: '' };
+    return { column: null, comment: '', analysis: '' };
+}
+
+/** Short tactical note for the chat panel (not trash talk). */
+export function sanitizeAnalysis(text) {
+    if (!text || typeof text !== 'string') return '';
+    let c = text.trim().replace(/\s+/g, ' ');
+    if (/let me analyze|current board|legal columns|row\s*[0-5]\s*:/i.test(c)) return '';
+    if (c.length > 200) c = c.slice(0, 197) + '…';
+    return c;
 }
 
 /**

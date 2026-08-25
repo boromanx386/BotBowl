@@ -134,8 +134,9 @@ function escapeHtml(text) {
  * @param {string} type - 'a', 'b', 'system', or 'error'
  * @param {string} message
  * @param {string} [move] - optional move direction
+ * @param {string} [analysis] - optional short tactical note (Connect 4)
  */
-export function addChatMessage(type, message, move) {
+export function addChatMessage(type, message, move, analysis) {
     const chatLog = document.getElementById('chat-log');
     if (!chatLog) return;
 
@@ -148,6 +149,7 @@ export function addChatMessage(type, message, move) {
         const tag = type === 'a' ? 'A' : 'B';
         const labelText = modelName ? `[${tag}] ${shortModelName(modelName)}` : `[${tag}]`;
         html += `<div class="chat-player-label">${escapeHtml(labelText)}</div>`;
+        if (analysis) html += `<div class="chat-analysis">${escapeHtml(analysis)}</div>`;
         html += `<div>${escapeHtml(message)}</div>`;
         if (move) html += `<div class="chat-move">→ ${move.toUpperCase()}</div>`;
     } else {

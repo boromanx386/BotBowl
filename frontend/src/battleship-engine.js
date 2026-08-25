@@ -185,16 +185,6 @@ function computeStrategy(player) {
     return { mode: 'target', targets };
 }
 
-/** Best legal shot for coach / fallback — strategy first, else first empty cell. */
-function pickCoachShot(player) {
-    const strategy = computeStrategy(player);
-    if (strategy.targets.length > 0) return indexToCoord(strategy.targets[0]);
-    for (let i = 0; i < GRID_SIZE * GRID_SIZE; i++) {
-        if (tracking[player][i] === null) return indexToCoord(i);
-    }
-    return null;
-}
-
 // --- Format a grid as text (for prompt) ---
 function formatGridText(board) {
     let text = '    1 2 3 4 5\n';
@@ -241,32 +231,34 @@ function buildShotPrompt(player, opponentComments) {
         }
     }
 
-    // Available (not-yet-shot) coordinates
+    // Available (not-yet-shot) coordinates + already-shot (dead) cells
     const available = [];
+    const deadShots = [];
     for (let i = 0; i < GRID_SIZE * GRID_SIZE; i++) {
-        if (tracking[player][i] === null) available.push(indexToCoord(i));
+        if (tracking[player][i] === null) {
+            available.push(indexToCoord(i));
+        } else {
+            deadShots.push(`${indexToCoord(i)}=${tracking[player][i]}`);
+        }
     }
 
-    // Strategy hints + recommended shot
+    // Strategy hints — principles only, no recommended cell / ranked list
     let strategyText = '';
-    const recommended = pickCoachShot(player);
     if (config.strategyHints) {
         const strategy = computeStrategy(player);
         const remSizes = remainingShipSizes(opponent);
-        const topTargets = strategy.targets.slice(0, 6).map(indexToCoord);
 
         if (strategy.mode === 'hunt') {
-            strategyText = `\n\nSTRATEGY (HUNT): Prefer checkerboard parity cells. Top picks: ${topTargets.join(', ') || 'any available'}.`;
+            strategyText = `\n\nSTRATEGY (HUNT): Prefer a checkerboard / parity pattern. Do NOT re-shoot DEAD cells. Pick from AVAILABLE TARGETS yourself.`;
         } else {
-            strategyText = `\n\nSTRATEGY (TARGET — you have hits): Shoot orthogonal neighbours of hits. Ranked: ${topTargets.join(' > ') || 'any available'}. Do NOT shoot a random far cell.`;
+            strategyText = `\n\nSTRATEGY (TARGET — you have hits): Prefer orthogonal neighbours of your H cells. Do NOT shoot a random far cell. Do NOT re-shoot DEAD cells. Pick from AVAILABLE TARGETS yourself.`;
         }
         if (remSizes.length > 0) {
             strategyText += `\nEnemy ships still afloat (lengths): [${remSizes.join(', ')}].`;
         }
     }
-    if (recommended) {
-        strategyText += `\n\n⭐ RECOMMENDED SHOT: ${recommended}  (must be from AVAILABLE TARGETS)`;
-    }
+
+    const exampleCoord = available[0] || 'B2';
 
     return `Battleship 5×5 (rows A-E, cols 1-5) — Player ${myLabel}
 Score: you sunk ${shipsSunkByMe}/${totalShips}; they sunk ${shipsLostByMe}/${totalShips}.
@@ -280,14 +272,15 @@ YOUR SHOTS ON THEM (H=hit M=miss .=not shot yet):
 ${myTrackingText}
 ${lastShotText}
 
+DEAD (already shot — NEVER pick these): [${deadShots.join(', ') || 'none'}]
 AVAILABLE TARGETS (${available.length} left): [${available.join(', ')}]
 ${strategyText}${opponentContext}
 
 OUTPUT RULES (strict):
 - Reply with ONE JSON object only. No board paste. No analysis.
-- "coord" MUST be one of AVAILABLE TARGETS (already-shot cells are illegal).
+- "coord" MUST be one of AVAILABLE TARGETS. DEAD cells are illegal.
 - "comment" = trash talk only, max 2 short sentences.
-Example: {"coord":"${recommended || available[0] || 'A1'}","comment":"Locked on."}`;
+Example: {"coord":"${exampleCoord}","comment":"Locked on."}`;
 }
 
 // --- Call LLM ---
@@ -413,63 +406,25 @@ async function playTurn() {
 
     let coord = result.coord;
     let comment = result.comment || '';
-    let coached = false;
 
-    // If LLM gave nothing valid / already-shot, retry a few times then coach-fire
+    // If LLM gave nothing valid / already-shot, retry a few times then SKIP (no coach fire)
     if (!result.error && coord) {
         const probe = applyShot(player, coord);
         if (probe.result === 'invalid') {
-            // undo isn't needed — applyShot didn't mutate on invalid
             errorCount[player] = (errorCount[player] || 0) + 1;
             if (errorCount[player] < config.maxRetries) {
                 llmStatus[player] = 'ready';
                 updateStatusDots(llmStatus.a, llmStatus.b);
-                addChatMessage('error', `Player ${player.toUpperCase()} tried ${coord} but it's already shot — retrying (${errorCount[player]}/${config.maxRetries}).`);
+                addChatMessage('error', `Player ${player.toUpperCase()} tried ${coord} but it's already shot (DEAD) — retrying (${errorCount[player]}/${config.maxRetries}).`);
                 if (isRunning && !isPaused && !matchOver) {
                     llmTimeoutId = setTimeout(playTurn, config.tickRate * 1.5);
                 }
                 turnInProgress = false;
                 return;
             }
-            // Exhausted — coach picks a legal cell instead of skipping
-            const coach = pickCoachShot(player);
-            if (coach) {
-                addChatMessage('system', `⚡ Coach fired ${coach} for Player ${player.toUpperCase()} (LLM kept picking shot cells).`);
-                coord = coach;
-                comment = comment || '…';
-                coached = true;
-            } else {
-                addChatMessage('error', `Player ${player.toUpperCase()} has no legal shots left.`);
-                turnInProgress = false;
-                return;
-            }
-        } else {
-            // Valid shot already applied — finish turn with that result
-            finishShotTurn(player, opponent, probe, comment);
-            turnInProgress = false;
-            return;
-        }
-    } else {
-        // null / API error
-        errorCount[player] = (errorCount[player] || 0) + 1;
-        if (!coached && errorCount[player] < config.maxRetries) {
+            addChatMessage('error', `Player ${player.toUpperCase()} keeps shooting DEAD cells — skipping turn.`);
             llmStatus[player] = 'ready';
             updateStatusDots(llmStatus.a, llmStatus.b);
-            addChatMessage('error', `Player ${player.toUpperCase()} returned an invalid shot — retrying (${errorCount[player]}/${config.maxRetries}).`);
-            if (isRunning && !isPaused && !matchOver) {
-                llmTimeoutId = setTimeout(playTurn, config.tickRate * 1.5);
-            }
-            turnInProgress = false;
-            return;
-        }
-        const coach = pickCoachShot(player);
-        if (coach) {
-            addChatMessage('system', `⚡ Coach fired ${coach} for Player ${player.toUpperCase()} (LLM failed to return a legal shot).`);
-            coord = coach;
-            comment = comment || '…';
-            coached = true;
-        } else {
-            addChatMessage('error', `Player ${player.toUpperCase()} has no legal shots left — skipping.`);
             currentTurn = opponent;
             errorCount[player] = 0;
             if (isRunning && !isPaused && !matchOver) {
@@ -478,22 +433,33 @@ async function playTurn() {
             turnInProgress = false;
             return;
         }
+        // Valid shot already applied
+        finishShotTurn(player, opponent, probe, comment);
+        turnInProgress = false;
+        return;
     }
 
-    const shot = applyShot(player, coord);
-    if (shot.result === 'invalid') {
-        // Should be impossible after coach — bail safely
-        addChatMessage('error', `Player ${player.toUpperCase()} coach shot failed — skipping.`);
-        currentTurn = opponent;
-        errorCount[player] = 0;
+    // null / API error — retry then skip
+    errorCount[player] = (errorCount[player] || 0) + 1;
+    if (errorCount[player] < config.maxRetries) {
+        llmStatus[player] = 'ready';
+        updateStatusDots(llmStatus.a, llmStatus.b);
+        addChatMessage('error', `Player ${player.toUpperCase()} returned an invalid shot — retrying (${errorCount[player]}/${config.maxRetries}).`);
         if (isRunning && !isPaused && !matchOver) {
-            llmTimeoutId = setTimeout(playTurn, config.tickRate);
+            llmTimeoutId = setTimeout(playTurn, config.tickRate * 1.5);
         }
         turnInProgress = false;
         return;
     }
 
-    finishShotTurn(player, opponent, shot, comment);
+    addChatMessage('error', `Player ${player.toUpperCase()} failed to return a legal shot — skipping turn.`);
+    llmStatus[player] = 'ready';
+    updateStatusDots(llmStatus.a, llmStatus.b);
+    currentTurn = opponent;
+    errorCount[player] = 0;
+    if (isRunning && !isPaused && !matchOver) {
+        llmTimeoutId = setTimeout(playTurn, config.tickRate);
+    }
     turnInProgress = false;
 }
 

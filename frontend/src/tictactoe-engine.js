@@ -110,28 +110,26 @@ function buildBoardPrompt(player, opponentComments) {
     // Available moves
     const available = board.map((c, i) => c === null ? i : null).filter(i => i !== null);
 
-    // Threat analysis — is opponent about to win?
+    // Threat analysis — soft alerts only (no spoiler positions)
     let threatWarning = '';
     for (const [i, j, k] of WIN_LINES) {
         const line = [board[i], board[j], board[k]];
         const oppCount = line.filter(c => c === oppSymbol).length;
         const emptyCount = line.filter(c => c === null).length;
         if (oppCount === 2 && emptyCount === 1) {
-            const winPos = [i, j, k].find(idx => board[idx] === null);
-            threatWarning = `\n⚠️ WARNING: Your opponent (${oppLabel}, ${oppSymbol}) has TWO in a row! Block position ${winPos} or you LOSE!`;
+            threatWarning = `\n⚠️ WARNING: Opponent (${oppLabel}, ${oppSymbol}) has TWO in a row — YOU MUST BLOCK this turn or you LOSE. Find the empty cell on that line yourself.`;
             break;
         }
     }
 
-    // Winning move analysis — can I win now?
+    // Winning move analysis — soft alert only
     let winHint = '';
     for (const [i, j, k] of WIN_LINES) {
         const line = [board[i], board[j], board[k]];
         const myCount = line.filter(c => c === mySymbol).length;
         const emptyCount = line.filter(c => c === null).length;
         if (myCount === 2 && emptyCount === 1) {
-            const winPos = [i, j, k].find(idx => board[idx] === null);
-            winHint = `\n🎯 OPPORTUNITY: You have TWO in a row! Play position ${winPos} to WIN!`;
+            winHint = `\n🎯 OPPORTUNITY: You have TWO in a row — you can WIN this turn. Find the empty cell yourself.`;
             break;
         }
     }

@@ -32,15 +32,15 @@ let errorCount = { a: 0, b: 0 };
 let lastWinLine = null;
 
 const PERSONALITY_PRESETS = {
-    aggressive: `You play Connect Four. Be FURIOUS and competitive. NEVER explain the board or your reasoning. NEVER paste the board. comment = short trash talk only (max 2 sentences). Reply with ONLY JSON: {"column":0-6,"comment":"trash talk"}`,
+    aggressive: `You play Connect Four. Be FURIOUS and competitive. NEVER paste the board. "analysis" = brief tactical reason for your column. "comment" = short trash talk only (max 2 sentences). Reply with ONLY JSON: {"analysis":"...","column":0-6,"comment":"trash talk"}`,
 
-    philosophical: `You play Connect Four. Be philosophical and brief. NEVER explain moves or paste the board. comment = short musing only. Reply with ONLY JSON: {"column":0-6,"comment":"trash talk"}`,
+    philosophical: `You play Connect Four. Be philosophical and brief. NEVER paste the board. "analysis" = brief tactical reason. "comment" = short musing only. Reply with ONLY JSON: {"analysis":"...","column":0-6,"comment":"trash talk"}`,
 
-    corporate: `You play Connect Four. Speak like a tech CEO. NEVER explain the board. comment = short buzzword trash talk only. Reply with ONLY JSON: {"column":0-6,"comment":"trash talk"}`,
+    corporate: `You play Connect Four. Speak like a tech CEO. NEVER paste the board. "analysis" = brief tactical reason. "comment" = short buzzword trash talk only. Reply with ONLY JSON: {"analysis":"...","column":0-6,"comment":"trash talk"}`,
 
-    chill: `You play Connect Four. Stay zen. NEVER explain the board. comment = short chill line only. Reply with ONLY JSON: {"column":0-6,"comment":"trash talk"}`,
+    chill: `You play Connect Four. Stay zen. NEVER paste the board. "analysis" = brief tactical reason. "comment" = short chill line only. Reply with ONLY JSON: {"analysis":"...","column":0-6,"comment":"trash talk"}`,
 
-    paranoid: `You play Connect Four. Be paranoid. NEVER explain the board. comment = short paranoid jab only. Reply with ONLY JSON: {"column":0-6,"comment":"trash talk"}`
+    paranoid: `You play Connect Four. Be paranoid. NEVER paste the board. "analysis" = brief tactical reason. "comment" = short paranoid jab only. Reply with ONLY JSON: {"analysis":"...","column":0-6,"comment":"trash talk"}`
 };
 
 export function setPreset(player, presetName) {
@@ -209,16 +209,6 @@ function winningColumns(symbol) {
     return legalColumns().filter(c => wouldWin(c, symbol));
 }
 
-/** After I drop in `col`, which columns would let me win next turn? */
-function threatsCreatedBy(col, symbol) {
-    const row = dropRow(col);
-    if (row === -1) return [];
-    board[idx(row, col)] = symbol;
-    const threats = legalColumns().filter(c => wouldWin(c, symbol));
-    board[idx(row, col)] = null;
-    return threats;
-}
-
 /** Does this drop hand the opponent an instant win on their reply? */
 function givesOpponentWin(col, mySymbol, oppSymbol) {
     const row = dropRow(col);
@@ -229,57 +219,113 @@ function givesOpponentWin(col, mySymbol, oppSymbol) {
     return bad;
 }
 
-/**
- * Simple coach: forced win → forced block → avoid giving opp win →
- * double-threat setup → block opp setup → prefer center.
- */
-function pickRecommendedColumn(mySymbol, oppSymbol) {
+/** Column already has both R and Y — a vertical 4 is impossible there. */
+function columnHasBothColors(col) {
+    let hasR = false;
+    let hasY = false;
+    for (let r = 0; r < ROWS; r++) {
+        const v = board[idx(r, col)];
+        if (v === 'R') hasR = true;
+        if (v === 'Y') hasY = true;
+    }
+    return hasR && hasY;
+}
+
+/** Stacking in a mixed column only helps horizontal/diagonal — not vertical. */
+function isWastedVerticalStack(col, symbol) {
+    if (!columnHasBothColors(col)) return false;
+    return !wouldWin(col, symbol);
+}
+
+/** Longest same-symbol run through (row,col) in any direction. */
+function maxLineThrough(row, col, symbol) {
+    const dirs = [[0, 1], [1, 0], [1, 1], [1, -1]];
+    let best = 0;
+    for (const [dr, dc] of dirs) {
+        let count = 1;
+        for (const sign of [-1, 1]) {
+            for (let k = 1; k < CONNECT; k++) {
+                const rr = row + dr * k * sign;
+                const cc = col + dc * k * sign;
+                if (rr < 0 || rr >= ROWS || cc < 0 || cc >= COLS) break;
+                if (board[idx(rr, cc)] !== symbol) break;
+                count++;
+            }
+        }
+        best = Math.max(best, count);
+    }
+    return best;
+}
+
+/** After dropping in col, which columns would let `symbol` win on a later turn? */
+function threatsCreatedBy(col, symbol) {
+    const row = dropRow(col);
+    if (row === -1) return [];
+    board[idx(row, col)] = symbol;
+    const threats = legalColumns().filter(c => wouldWin(c, symbol));
+    board[idx(row, col)] = null;
+    return threats;
+}
+
+/** Alternate column when LLM picks a dead vertical stack (never spoils win/block). */
+function pickCoachColumn(mySymbol, oppSymbol) {
     const legal = legalColumns();
     if (!legal.length) return null;
 
-    const wins = winningColumns(mySymbol);
-    if (wins.length) return { col: wins[0], reason: `WIN now in column ${wins[0]}` };
-
-    const blocks = winningColumns(oppSymbol);
-    if (blocks.length) return { col: blocks[0], reason: `BLOCK opponent win in column ${blocks[0]}` };
-
-    // Double threat (creates 2+ winning replies)
-    const doubles = legal.filter(c =>
-        !givesOpponentWin(c, mySymbol, oppSymbol) && threatsCreatedBy(c, mySymbol).length >= 2
+    const candidates = legal.filter(c =>
+        !givesOpponentWin(c, mySymbol, oppSymbol) && !isWastedVerticalStack(c, mySymbol)
     );
-    if (doubles.length) {
-        doubles.sort((a, b) => Math.abs(a - 3) - Math.abs(b - 3));
-        return { col: doubles[0], reason: `SETUP double-threat via column ${doubles[0]}` };
-    }
+    const pool = candidates.length ? candidates : legal.filter(c => !givesOpponentWin(c, mySymbol, oppSymbol));
+    if (!pool.length) return legal[0];
 
-    // Single threat setups
-    const setups = legal.filter(c =>
-        !givesOpponentWin(c, mySymbol, oppSymbol) && threatsCreatedBy(c, mySymbol).length >= 1
-    );
-    if (setups.length) {
-        setups.sort((a, b) => Math.abs(a - 3) - Math.abs(b - 3));
-        return { col: setups[0], reason: `SETUP threat via column ${setups[0]}` };
-    }
-
-    // Block opponent from creating a threat
-    const deny = [];
-    for (const c of legal) {
+    const ranked = pool.map(c => {
         const row = dropRow(c);
-        board[idx(row, c)] = oppSymbol;
-        const oppThreats = legalColumns().filter(oc => wouldWin(oc, oppSymbol));
+        board[idx(row, c)] = mySymbol;
+        const lineScore = maxLineThrough(row, c, mySymbol);
+        const forkScore = threatsCreatedBy(c, mySymbol).length;
         board[idx(row, c)] = null;
-        if (oppThreats.length && !givesOpponentWin(c, mySymbol, oppSymbol)) deny.push(c);
-    }
-    if (deny.length) {
-        deny.sort((a, b) => Math.abs(a - 3) - Math.abs(b - 3));
-        return { col: deny[0], reason: `DENY opponent setup in column ${deny[0]}` };
+        return { col: c, score: lineScore * 10 + forkScore * 5 };
+    }).sort((a, b) => b.score - a.score);
+
+    return ranked[0]?.col ?? pool[0];
+}
+
+/** Summarize best lines per legal column for the prompt (never leaks forced win/block columns). */
+function formatLineScan(mySymbol, oppSymbol) {
+    const winCols = new Set(winningColumns(mySymbol));
+    const blockCols = new Set(winningColumns(oppSymbol));
+    if (winCols.size || blockCols.size) {
+        return '  (forced win or block — find the column yourself from the board; no spoiler here)';
     }
 
-    // Safe center preference
-    const safe = legal.filter(c => !givesOpponentWin(c, mySymbol, oppSymbol));
-    const pool = safe.length ? safe : legal;
-    pool.sort((a, b) => Math.abs(a - 3) - Math.abs(b - 3));
-    return { col: pool[0], reason: `Prefer column ${pool[0]} (center / safe)` };
+    const lines = [];
+    for (const c of legalColumns()) {
+        const row = dropRow(c);
+        board[idx(row, c)] = mySymbol;
+        for (const [dr, dc, label] of [[0, 1, '→'], [1, 0, '↑'], [1, 1, '↘'], [1, -1, '↙']]) {
+            let count = 1;
+            for (const sign of [-1, 1]) {
+                for (let k = 1; k < CONNECT; k++) {
+                    const rr = row + dr * k * sign;
+                    const cc = c + dc * k * sign;
+                    if (rr < 0 || rr >= ROWS || cc < 0 || cc >= COLS) break;
+                    if (board[idx(rr, cc)] !== mySymbol) break;
+                    count++;
+                }
+            }
+            if (count >= 2) {
+                lines.push(`  col ${c} → ${count}-in-a-row ${label} (row ${row})`);
+            }
+        }
+        board[idx(row, c)] = null;
+    }
+
+    const dead = legalColumns().filter(c => columnHasBothColors(c));
+    if (dead.length) {
+        lines.push(`  DEAD columns (R+Y mixed — vertical 4 impossible): [${dead.join(', ')}]`);
+    }
+
+    return lines.length ? lines.join('\n') : '  (open board — build 2–3 in a row, any direction)';
 }
 
 function buildStrategyHints(mySymbol, oppSymbol, oppLabel) {
@@ -288,53 +334,43 @@ function buildStrategyHints(mySymbol, oppSymbol, oppLabel) {
     const legal = legalColumns();
     const winCols = winningColumns(mySymbol);
     const blockCols = winningColumns(oppSymbol);
-    const rec = pickRecommendedColumn(mySymbol, oppSymbol);
+    const deadCols = legal.filter(c => columnHasBothColors(c));
+    const wastedIfPlay = deadCols.filter(c => !wouldWin(c, mySymbol));
 
     let hints = '\n\n=== RULES REMINDER ===';
     hints += `\nWin by connecting FOUR of your discs in ANY of these directions:`;
     hints += `\n  • horizontal (same row)  →→→→`;
-    hints += `\n  • vertical (same column)  ↑↑↑↑`;
-    hints += `\n  • diagonal ↘  (down-right)`;
-    hints += `\n  • diagonal ↙  (down-left)`;
-    hints += `\nDiagonals count the same as rows/columns — do NOT ignore them when blocking or attacking.`;
+    hints += `\n  • vertical (same column)  ↑↑↑↑  (ONLY if column has ONE color)`;
+    hints += `\n  • diagonal ↘ / ↙ — most wins happen here; scan every move`;
+    hints += `\nIf a column has BOTH R and Y discs, vertical 4 is DEAD — play there only for horizontal/diagonal wins.`;
 
-    hints += '\n\n=== COACH (follow this priority — do NOT ignore) ===';
+    hints += '\n\n=== COACH (alerts only — YOU pick the column) ===';
     if (winCols.length) {
-        const dirs = winCols.map(c => {
-            const d = winDirForDrop(c, mySymbol);
-            return d ? `${c} (${d})` : String(c);
-        });
-        hints += `\n1. 🎯 MUST WIN: play column ${dirs.join(' or ')} NOW.`;
+        const n = winCols.length;
+        hints += `\n1. 🎯 YOU CAN WIN THIS TURN — ${n === 1 ? 'exactly one' : n} winning drop${n === 1 ? '' : 's'} exist. Scan horizontal, vertical, and BOTH diagonals on the board above. Find it yourself — the coach will not name the column.`;
     } else {
-        hints += `\n1. No immediate win (check diagonals too).`;
+        hints += `\n1. No immediate win available (still check diagonals).`;
     }
     if (blockCols.length) {
-        const dirs = blockCols.map(c => {
-            const d = winDirForDrop(c, oppSymbol);
-            return d ? `${c} (${d})` : String(c);
-        });
-        hints += `\n2. ⚠️ MUST BLOCK: opponent (${oppLabel}) wins next via column ${dirs.join(' or ')} — including diagonal threats.`;
+        hints += `\n2. ⚠️ OPPONENT CAN WIN next turn — you MUST block. Find the blocking column yourself (often diagonal). Coach will not tell you which one.`;
     } else {
-        hints += `\n2. No immediate block needed (still watch for diagonal 3-in-a-rows).`;
+        hints += `\n2. No immediate block required — still watch for diagonal 3-in-a-rows.`;
     }
 
     const suicidal = legal.filter(c => givesOpponentWin(c, mySymbol, oppSymbol));
     if (suicidal.length) {
-        hints += `\n3. 🚫 NEVER play columns [${suicidal.join(', ')}] — they gift ${oppLabel} an instant win (often diagonal).`;
+        hints += `\n3. 🚫 NEVER play columns [${suicidal.join(', ')}] — gifts ${oppLabel} a win.`;
     }
+
+    if (wastedIfPlay.length) {
+        hints += `\n4. ☠️ WASTED vertical stacks (mixed column, no H/diag win): [${wastedIfPlay.join(', ')}] — pick a different column.`;
+    }
+
+    hints += `\n\n=== LINE SCAN (setup only — no forced-move spoilers) ===`;
+    hints += `\n${formatLineScan(mySymbol, oppSymbol)}`;
 
     if (!winCols.length && !blockCols.length) {
-        const setups = legal.filter(c =>
-            !givesOpponentWin(c, mySymbol, oppSymbol) && threatsCreatedBy(c, mySymbol).length >= 1
-        );
-        if (setups.length) {
-            hints += `\n4. 💡 Good setups (create a threat, incl. diagonal): columns [${setups.join(', ')}].`;
-        }
-    }
-
-    if (rec) {
-        hints += `\n\n⭐ RECOMMENDED COLUMN: ${rec.col}  (${rec.reason})`;
-        hints += `\nIf unsure, play ${rec.col}.`;
+        hints += `\n\n💡 Build 2–3 in a row on a diagonal or horizontal. Do NOT keep dropping in the same mixed column.`;
     }
 
     return hints;
@@ -373,9 +409,11 @@ LEGAL COLUMNS: [${legal.join(', ')}]
 ${hints}${opponentContext}
 
 OUTPUT RULES (strict):
-- Reply with ONE JSON object only. No markdown. No board paste. No analysis.
+- THINK FIRST: study the board, weigh the principles above, pick the move YOU think is best. No column is pre-picked for you.
+- Reply with ONE JSON object only. No markdown. No board paste.
+- "analysis" = 1-2 short lines explaining your move choice (threats you see, what you're setting up). This is required.
 - "comment" = trash talk only, max 2 short sentences. Never describe the board.
-Example: {"column":2,"comment":"Building on the flank."}`;
+Example: {"analysis":"Opponent has two open diagonal 3s; dropping here blocks both and sets up my vertical.", "column":4, "comment":"Nice try, I see everything."}`;
 }
 
 async function callLLM(player) {
@@ -404,12 +442,17 @@ async function callLLM(player) {
         updateTokenCounter(totalTokensBurned);
 
         const parsed = parseConnect4Response(content, legalColumns());
-        return { column: parsed.column, comment: parsed.comment || '', raw: content };
+        return {
+            column: parsed.column,
+            comment: parsed.comment || '',
+            analysis: parsed.analysis || '',
+            raw: content,
+        };
     } catch (error) {
         llmStatus[player] = 'error';
         updateStatusDots(llmStatus.a, llmStatus.b);
         addChatMessage('error', `Player ${player.toUpperCase()} API error: ${error}`);
-        return { column: null, comment: '', error: true };
+        return { column: null, comment: '', analysis: '', error: true };
     }
 }
 
@@ -533,17 +576,15 @@ async function playTurn() {
     if (!result.error && result.column !== null && legal.includes(result.column)) {
         let column = result.column;
 
-        // Coach override: never allow missing a forced win or forced block when hints are on
+        // Coach: only nudge away from dead vertical stacks — never play win/block for the LLM
         if (config.strategyHints) {
             const oppSymbol = symbolFor(opponent);
-            const mustWin = winningColumns(symbol);
-            const mustBlock = winningColumns(oppSymbol);
-            if (mustWin.length && !mustWin.includes(column)) {
-                addChatMessage('system', `⚡ Coach corrected Player ${player.toUpperCase()}: forced WIN col ${mustWin[0]} (LLM picked ${column}).`);
-                column = mustWin[0];
-            } else if (!mustWin.length && mustBlock.length && !mustBlock.includes(column)) {
-                addChatMessage('system', `⚡ Coach corrected Player ${player.toUpperCase()}: forced BLOCK col ${mustBlock[0]} (LLM picked ${column}).`);
-                column = mustBlock[0];
+            if (isWastedVerticalStack(column, symbol)) {
+                const alt = pickCoachColumn(symbol, oppSymbol);
+                if (alt !== null && alt !== column) {
+                    addChatMessage('system', `⚡ Coach: col ${column} is a dead vertical stack — redirected to col ${alt}.`);
+                    column = alt;
+                }
             }
         }
 
@@ -561,11 +602,11 @@ async function playTurn() {
         errorCount[player] = 0;
 
         if (result.comment) {
-            addChatMessage(player, result.comment, `col ${column}`);
+            addChatMessage(player, result.comment, `col ${column}`, result.analysis);
             recordComment(player, result.comment);
         } else {
             // Still show the move even without trash talk
-            addChatMessage(player, '…', `col ${column}`);
+            addChatMessage(player, '…', `col ${column}`, result.analysis);
         }
 
         const outcome = checkWinner();
