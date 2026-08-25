@@ -17,6 +17,10 @@ import { addChatMessage, updateTokenCounter, updateStatusDots, recordComment, ge
 // --- Constants ---
 const GRID_SIZE = 5;
 const SHIP_SIZES = [3, 2, 2];
+const SHIP_NAMES = ['Patrol', 'Scout', 'Destroyer']; // human-readable names for ship indices 0,1,2
+
+// --- Helpers ---
+function isShipCell(v) { return v === '1' || v === '2' || v === '3'; }
 const ROWS = 'ABCDE';
 const COLS = '12345';
 
@@ -83,11 +87,12 @@ function placeShipsRandom() {
         const board = emptyGrid();
         const ships = [];
         let ok = true;
-        for (const size of SHIP_SIZES) {
-            const ship = tryPlaceShip(board, size);
+        for (let si = 0; si < SHIP_SIZES.length; si++) {
+            const ship = tryPlaceShip(board, SHIP_SIZES[si]);
             if (!ship) { ok = false; break; }
             ships.push(ship);
-            ship.forEach(i => { board[i] = 'S'; });
+            const label = String(si + 1); // '1', '2', '3'
+            ship.forEach(i => { board[i] = label; });
         }
         if (ok && ships.length === SHIP_SIZES.length) {
             return { board, ships };
@@ -96,7 +101,10 @@ function placeShipsRandom() {
     // Deterministic fallback (should never happen on 5x5 with these ships)
     const ships = [[0, 1, 2], [5, 6], [10, 11]];
     const board = emptyGrid();
-    ships.forEach(ship => ship.forEach(i => { board[i] = 'S'; }));
+    ships.forEach((ship, si) => {
+        const label = String(si + 1);
+        ship.forEach(i => { board[i] = label; });
+    });
     return { board, ships };
 }
 
@@ -131,6 +139,19 @@ function countSunk(targetPlayer) {
     return players[targetPlayer].ships.filter(ship =>
         ship.every(i => players[targetPlayer].ownBoard[i] === 'H')
     ).length;
+}
+
+// --- Get sunk ship indices (0-based) for a target player ---
+function sunkShipIndices(targetPlayer) {
+    return players[targetPlayer].ships
+        .map((ship, idx) => ({ ship, idx }))
+        .filter(({ ship }) => ship.every(i => players[targetPlayer].ownBoard[i] === 'H'))
+        .map(({ idx }) => idx);
+}
+
+// --- Find which ship (index) a hit cell belongs to, returns -1 if none ---
+function findShipIndex(targetPlayer, cellIdx) {
+    return players[targetPlayer].ships.findIndex(s => s.includes(cellIdx));
 }
 
 // --- Remaining (unsunk) enemy ship sizes ---
@@ -192,9 +213,10 @@ function formatGridText(board) {
         let row = `  ${ROWS[r]}`;
         for (let c = 0; c < GRID_SIZE; c++) {
             const v = board[r * GRID_SIZE + c];
-            // ownBoard uses 'S' (ship), 'H' (hit), 'M' (miss), null (water)
-            // tracking uses 'H' (hit), 'M' (miss), null (not shot)
-            row += ' ' + (v || '.');
+            // ownBoard: '1','2','3' (ship #), 'H' (hit), 'M' (miss), null (water)
+            // tracking: 'H' (hit), 'M' (miss), null (not shot)
+            if (isShipCell(v)) row += ' ' + v;
+            else row += ' ' + (v || '.');
         }
         text += row + '\n';
     }
@@ -215,11 +237,23 @@ function buildShotPrompt(player, opponentComments) {
     const totalShips = SHIP_SIZES.length;
 
     // Legend explanation
-    const legend = `  Own board: S = your ship, H = hit on you, M = missed you, . = empty water\n  Tracking: H = your hit, M = your miss, . = not yet shot`;
+    const legend = `  Own board: 1/2/3 = your ship #, H = hit on you, M = missed you, . = empty water\n  Tracking: H = your hit, M = your miss, . = not yet shot`;
 
     let lastShotText = '';
     if (lastShot && lastShot.player === player) {
-        const rs = lastShot.result === 'sunk' ? '💥 SUNK a ship!' : (lastShot.result === 'hit' ? '🎯 HIT!' : '💦 Miss.');
+        let rs;
+        if (lastShot.result === 'sunk') {
+            // Find which ship was sunk
+            const sunkIdx = players[opponent].ships.findIndex(s =>
+                s.every(i => players[opponent].ownBoard[i] === 'H')
+            );
+            const shipLabel = sunkIdx >= 0 ? `Ship ${sunkIdx + 1}` : 'a ship';
+            rs = `💥 SUNK their ${shipLabel}!`;
+        } else if (lastShot.result === 'hit') {
+            rs = '🎯 HIT!';
+        } else {
+            rs = '💦 Miss.';
+        }
         lastShotText = `\nYOUR LAST SHOT (${lastShot.coord}): ${rs}`;
     }
 
@@ -265,7 +299,6 @@ Score: you sunk ${shipsSunkByMe}/${totalShips}; they sunk ${shipsLostByMe}/${tot
 
 ${legend}
 
-YOUR FLEET (S=ship H=hit M=miss .=water):
 ${myBoardText}
 
 YOUR SHOTS ON THEM (H=hit M=miss .=not shot yet):
@@ -329,7 +362,7 @@ function applyShot(shooter, coord) {
     }
 
     const cell = players[target].ownBoard[idx];
-    if (cell === 'S') {
+    if (isShipCell(cell)) {
         players[target].ownBoard[idx] = 'H';
         tracking[shooter][idx] = 'H';
         // check if a ship just sank
@@ -368,13 +401,18 @@ function renderBoards() {
             if (!cell) continue;
             const v = players[p].ownBoard[i];
             cell.className = 'bs-cell';
-            if (v === 'S') cell.classList.add('bs-ship');
-            if (v === 'H') cell.classList.add('bs-hit');
-            if (v === 'M') cell.classList.add('bs-miss');
-            if (v === 'H') cell.textContent = '💥';
-            else if (v === 'M') cell.textContent = '·';
-            else if (v === 'S') cell.textContent = '🚢';
-            else cell.textContent = '';
+            if (isShipCell(v)) {
+                cell.classList.add('bs-ship', `bs-ship-${v}`);
+                cell.textContent = '🚢';
+            } else if (v === 'H') {
+                cell.classList.add('bs-hit');
+                cell.textContent = '💥';
+            } else if (v === 'M') {
+                cell.classList.add('bs-miss');
+                cell.textContent = '·';
+            } else {
+                cell.textContent = '';
+            }
         }
     }
     const sbA = document.getElementById('bs-score-a');
@@ -477,7 +515,13 @@ function finishShotTurn(player, opponent, shot, comment) {
     }
 
     if (shot.result === 'sunk') {
-        addChatMessage('system', `💥 Player ${player.toUpperCase()} SUNK one of Player ${opponent.toUpperCase()}'s ships!`);
+        // Find which ship was sunk by checking which newly-H cells form a complete ship
+        const target = opponent;
+        const sunkIdx = players[target].ships.findIndex(s =>
+            s.every(i => players[target].ownBoard[i] === 'H')
+        );
+        const shipName = sunkIdx >= 0 ? `Ship ${sunkIdx + 1}` : 'a ship';
+        addChatMessage('system', `💥 Player ${player.toUpperCase()} SUNK Player ${opponent.toUpperCase()}'s ${shipName}!`);
     }
 
     renderBoards();

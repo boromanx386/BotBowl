@@ -884,10 +884,20 @@ h1 {
     user-select: none;
 }
 
-.bs-ship { background: var(--color-accent-player-a); }
-#bs-board-b .bs-ship { background: var(--color-accent-player-b); }
+/* --- Ship cells: color-coded by ship --- */
+.bs-ship { font-size: 1.1rem; }
 
-.bs-hit { background: rgba(255, 82, 82, 0.35); }
+/* Player A ships */
+.bs-ship-1 { background: #3b82f6; } /* blue — Patrol */
+.bs-ship-2 { background: #22c55e; } /* green — Scout */
+.bs-ship-3 { background: #a855f7; } /* purple — Destroyer */
+
+/* Player B ships (slightly different palette) */
+#bs-board-b .bs-ship-1 { background: #60a5fa; }
+#bs-board-b .bs-ship-2 { background: #4ade80; }
+#bs-board-b .bs-ship-3 { background: #c084fc; }
+
+.bs-hit { background: rgba(255, 82, 82, 0.45); }
 .bs-miss { background: rgba(120, 120, 140, 0.25); }
 
 /* ===================================================================
