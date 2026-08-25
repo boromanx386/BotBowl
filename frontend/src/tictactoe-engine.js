@@ -241,6 +241,58 @@ function highlightWinLine(line) {
     }
 }
 
+/** True if someone reached majority wins, or bestOf games have been played (wins + draws). */
+function seriesIsComplete() {
+    const needed = Math.ceil(config.bestOf / 2);
+    const gamesPlayed = seriesScores.a + seriesScores.b + seriesScores.draws;
+    return seriesScores.a >= needed || seriesScores.b >= needed || gamesPlayed >= config.bestOf;
+}
+
+function seriesWinnerLabel() {
+    if (seriesScores.a > seriesScores.b) return 'A';
+    if (seriesScores.b > seriesScores.a) return 'B';
+    return 'TIE';
+}
+
+function endSeries(seriesWinner) {
+    matchOver = true;
+    if (seriesWinner === 'TIE') {
+        document.getElementById('ttt-match-status').textContent = `🤝 TIED!`;
+        addChatMessage('system', `🤝 SERIES TIED — ${seriesScores.a}-${seriesScores.b} with ${seriesScores.draws} draws. Tokens burned: ~${totalTokensBurned}`);
+    } else {
+        document.getElementById('ttt-match-status').textContent = `🏆 ${seriesWinner} WINS!`;
+        addChatMessage('system', `🏆🏆 SERIES OVER — Player ${seriesWinner} wins ${seriesScores.a}-${seriesScores.b} (draws: ${seriesScores.draws})! Tokens burned: ~${totalTokensBurned}`);
+    }
+    saveMatchHistory({
+        game: 'tictactoe',
+        modelA: config.modelA,
+        modelB: config.modelB,
+        scoreA: seriesScores.a,
+        scoreB: seriesScores.b,
+        draws: seriesScores.draws,
+        winner: seriesWinner,
+        tokensBurned: totalTokensBurned,
+        timestamp: Date.now(),
+    }).then(() => {
+        if (typeof window.renderMatchHistory === 'function') window.renderMatchHistory();
+    });
+    stopGame();
+}
+
+function startNextGame() {
+    gameNumber++;
+    setTimeout(() => {
+        if (!isRunning) return;
+        board = Array(9).fill(null);
+        firstPlayer = firstPlayer === 'a' ? 'b' : 'a';
+        currentTurn = firstPlayer;
+        renderBoard();
+        const firstName = firstPlayer === 'a' ? 'A' : 'B';
+        addChatMessage('system', `🎮 Game ${gameNumber} begins! Player ${firstName} goes first. Series: A ${seriesScores.a} - ${seriesScores.b} B`);
+        playTurn();
+    }, 2000);
+}
+
 // --- Play one turn ---
 async function playTurn() {
     if (!isRunning || isPaused || matchOver) return;
@@ -285,68 +337,26 @@ async function playTurn() {
             seriesScores[player]++;
             addChatMessage('system', `🏆 Player ${player.toUpperCase()} wins Game ${gameNumber}! Series: A ${seriesScores.a} - ${seriesScores.b} B`);
 
-            // Check if series is over
-            const needed = Math.ceil(config.bestOf / 2);
-            if (seriesScores.a >= needed || seriesScores.b >= needed) {
-                const seriesWinner = seriesScores.a > seriesScores.b ? 'A' : 'B';
-                matchOver = true;
-                document.getElementById('ttt-match-status').textContent = `🏆 ${seriesWinner} WINS!`;
-                addChatMessage('system', `🏆🏆 SERIES OVER — Player ${seriesWinner} wins ${seriesScores.a}-${seriesScores.b} (draws: ${seriesScores.draws})! Tokens burned: ~${totalTokensBurned}`);
-                saveMatchHistory({ game: 'tictactoe', modelA: config.modelA, modelB: config.modelB, scoreA: seriesScores.a, scoreB: seriesScores.b, draws: seriesScores.draws, winner: seriesWinner, tokensBurned: totalTokensBurned, timestamp: Date.now() }).then(() => { if (typeof window.renderMatchHistory === 'function') window.renderMatchHistory(); });
-                stopGame();
+            if (seriesIsComplete()) {
+                endSeries(seriesWinnerLabel());
                 turnInProgress = false;
                 return;
             }
 
-            // Start next game after a pause
-            gameNumber++;
-            setTimeout(() => {
-                if (!isRunning) return;
-                board = Array(9).fill(null);
-                firstPlayer = firstPlayer === 'a' ? 'b' : 'a'; // alternate who goes first
-                currentTurn = firstPlayer;
-                renderBoard();
-                const firstName = firstPlayer === 'a' ? 'A' : 'B';
-                addChatMessage('system', `🎮 Game ${gameNumber} begins! Player ${firstName} goes first. Series: A ${seriesScores.a} - ${seriesScores.b} B`);
-                playTurn();
-            }, 2000);
+            startNextGame();
             turnInProgress = false;
             return;
         } else if (winner === 'draw') {
             seriesScores.draws++;
             addChatMessage('system', `🤝 Game ${gameNumber} is a DRAW! Series: A ${seriesScores.a} - ${seriesScores.b} B, Draws: ${seriesScores.draws}`);
 
-            // Check if more games needed
-            const totalDecided = seriesScores.a + seriesScores.b;
-            const needed = Math.ceil(config.bestOf / 2);
-            if (totalDecided + seriesScores.draws >= config.bestOf || seriesScores.a >= needed || seriesScores.b >= needed) {
-                matchOver = true;
-                const seriesWinner = seriesScores.a > seriesScores.b ? 'A' : (seriesScores.b > seriesScores.a ? 'B' : 'TIE');
-                if (seriesWinner === 'TIE') {
-                    document.getElementById('ttt-match-status').textContent = `🤝 TIED!`;
-                    addChatMessage('system', `🤝 SERIES TIED — ${seriesScores.a}-${seriesScores.b} with ${seriesScores.draws} draws. Tokens burned: ~${totalTokensBurned}`);
-                    saveMatchHistory({ game: 'tictactoe', modelA: config.modelA, modelB: config.modelB, scoreA: seriesScores.a, scoreB: seriesScores.b, draws: seriesScores.draws, winner: 'TIE', tokensBurned: totalTokensBurned, timestamp: Date.now() }).then(() => { if (typeof window.renderMatchHistory === 'function') window.renderMatchHistory(); });
-                } else {
-                    document.getElementById('ttt-match-status').textContent = `🏆 ${seriesWinner} WINS!`;
-                    addChatMessage('system', `🏆🏆 SERIES OVER — Player ${seriesWinner} wins ${seriesScores.a}-${seriesScores.b} (draws: ${seriesScores.draws}). Tokens burned: ~${totalTokensBurned}`);
-                    saveMatchHistory({ game: 'tictactoe', modelA: config.modelA, modelB: config.modelB, scoreA: seriesScores.a, scoreB: seriesScores.b, draws: seriesScores.draws, winner: seriesWinner, tokensBurned: totalTokensBurned, timestamp: Date.now() }).then(() => { if (typeof window.renderMatchHistory === 'function') window.renderMatchHistory(); });
-                }
-                stopGame();
+            if (seriesIsComplete()) {
+                endSeries(seriesWinnerLabel());
                 turnInProgress = false;
                 return;
             }
 
-            gameNumber++;
-            setTimeout(() => {
-                if (!isRunning) return;
-                board = Array(9).fill(null);
-                firstPlayer = firstPlayer === 'a' ? 'b' : 'a'; // alternate who goes first
-                currentTurn = firstPlayer;
-                renderBoard();
-                const firstName = firstPlayer === 'a' ? 'A' : 'B';
-                addChatMessage('system', `🎮 Game ${gameNumber} begins! Player ${firstName} goes first. Series: A ${seriesScores.a} - ${seriesScores.b} B`);
-                playTurn();
-            }, 2000);
+            startNextGame();
             turnInProgress = false;
             return;
         }

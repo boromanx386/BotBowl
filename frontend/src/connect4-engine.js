@@ -375,7 +375,7 @@ ${hints}${opponentContext}
 OUTPUT RULES (strict):
 - Reply with ONE JSON object only. No markdown. No board paste. No analysis.
 - "comment" = trash talk only, max 2 short sentences. Never describe the board.
-Example: {"column":3,"comment":"Diagonal incoming."}`;
+Example: {"column":2,"comment":"Building on the flank."}`;
 }
 
 async function callLLM(player) {
@@ -472,6 +472,19 @@ function startNextGame() {
     }, 2000);
 }
 
+/** True if someone reached majority wins, or bestOf games have been played (wins + draws). */
+function seriesIsComplete() {
+    const needed = Math.ceil(config.bestOf / 2);
+    const gamesPlayed = seriesScores.a + seriesScores.b + seriesScores.draws;
+    return seriesScores.a >= needed || seriesScores.b >= needed || gamesPlayed >= config.bestOf;
+}
+
+function seriesWinnerLabel() {
+    if (seriesScores.a > seriesScores.b) return 'A';
+    if (seriesScores.b > seriesScores.a) return 'B';
+    return 'TIE';
+}
+
 function endSeries(seriesWinner) {
     matchOver = true;
     if (seriesWinner === 'TIE') {
@@ -562,9 +575,8 @@ async function playTurn() {
             seriesScores[player]++;
             addChatMessage('system', `🏆 Player ${player.toUpperCase()} wins Game ${gameNumber}! Series: A ${seriesScores.a} - ${seriesScores.b} B`);
 
-            const needed = Math.ceil(config.bestOf / 2);
-            if (seriesScores.a >= needed || seriesScores.b >= needed) {
-                endSeries(seriesScores.a > seriesScores.b ? 'A' : 'B');
+            if (seriesIsComplete()) {
+                endSeries(seriesWinnerLabel());
                 turnInProgress = false;
                 return;
             }
@@ -578,11 +590,8 @@ async function playTurn() {
             seriesScores.draws++;
             addChatMessage('system', `🤝 Game ${gameNumber} is a DRAW! Series: A ${seriesScores.a} - ${seriesScores.b} B, Draws: ${seriesScores.draws}`);
 
-            const totalDecided = seriesScores.a + seriesScores.b;
-            const needed = Math.ceil(config.bestOf / 2);
-            if (totalDecided + seriesScores.draws >= config.bestOf || seriesScores.a >= needed || seriesScores.b >= needed) {
-                const seriesWinner = seriesScores.a > seriesScores.b ? 'A' : (seriesScores.b > seriesScores.a ? 'B' : 'TIE');
-                endSeries(seriesWinner);
+            if (seriesIsComplete()) {
+                endSeries(seriesWinnerLabel());
                 turnInProgress = false;
                 return;
             }
