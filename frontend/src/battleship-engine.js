@@ -3,7 +3,7 @@
 // ======================================================================
 //
 // Two LLMs play Battleship on a 5x5 grid (rows A-E, cols 1-5).
-// Ships are placed randomly before the match; the LLMs only SHOOT.
+// Ships are placed by the LLMs before the match; then they SHOOT.
 //
 //   Turn 1: LLM A sees its own board + tracking grid → picks a shot → trash talks
 //   Turn 2: LLM B sees its own board + tracking grid → picks a shot → reacts
@@ -35,6 +35,10 @@ let llmStatus = { a: 'ready', b: 'ready' };
 let currentTurn = 'a';
 let matchOver = false;
 let lastShot = null;                 // { player, coord, result, sunk }
+let gamePhase = 'placement';        // 'placement' | 'shooting'
+let placementGen = 0;              // bumped per placement run → stale chains can't apply
+let placedShips = { a: false, b: false }; // per-player flag: deployed once per match, never re-placed
+let matchEpoch = 0;                // bumped per match → stale shot timers can't mutate boards
 let llmTimeoutId = null;
 let turnInProgress = false;
 let errorCount = { a: 0, b: 0 };
@@ -316,7 +320,7 @@ OUTPUT RULES (strict):
 Example: {"coord":"${exampleCoord}","comment":"Locked on."}`;
 }
 
-// --- Call LLM ---
+// --- Call LLM (shot) ---
 async function callLLM(player) {
     const model = player === 'a' ? config.modelA : config.modelB;
     const systemPrompt = player === 'a' ? config.promptA : config.promptB;
@@ -350,6 +354,316 @@ async function callLLM(player) {
         addChatMessage('error', `Player ${player.toUpperCase()} API error: ${error}`);
         return { coord: null, comment: '', error: true };
     }
+}
+
+// =====================================================================
+// PLACEMENT PHASE — LLM places its own ships before shooting begins
+// =====================================================================
+
+// --- Build placement prompt ---
+function buildPlacementPrompt(player) {
+    const myLabel = player === 'a' ? 'A' : 'B';
+
+    const emptyText = formatGridText(emptyGrid());
+
+    const shipList = SHIP_SIZES.map((len, i) => `  - Ship ${i + 1}: length ${len}`).join('\n');
+
+    const examples = [
+        '  {"ship":1,"cells":["A1","A2","A3"]}',
+        '  {"ship":2,"cells":["C3","C4"]}',
+        '  {"ship":3,"cells":["E1","E2"]}',
+    ];
+
+    return `Battleship 5×5 — SHIP PLACEMENT PHASE — Player ${myLabel}
+
+Place your 3 ships on the empty grid below.
+
+Ships to place:
+${shipList}
+
+GRID (rows A-E, cols 1-5):
+${emptyText}
+
+RULES:
+- Ships go HORIZONTALLY (left→right) or VERTICALLY (top→bottom)
+- Cells must be adjacent in a straight line — no gaps, no diagonals
+- No overlapping ships
+- Must stay within the 5×5 grid
+- Each ship has a number: 1, 2, 3
+
+REPLY WITH ONE JSON ONLY:
+{
+  "ships": [
+${examples.join(',\n')}
+  ],
+  "comment": "Optional trash talk or strategy explanation."
+}
+
+The "cells" array must list EVERY cell the ship occupies, in order (left→right or top→bottom).
+Coordinate format: Letter+Number, e.g. "A1", "C3", "E5".`;
+}
+
+// --- Parse placement response from LLM ---
+function parsePlacementResponse(content) {
+    if (!content) return null;
+
+    // Strategy 1: try to find JSON with a "ships" array
+    const jsonPatterns = [
+        /\{[\s\S]*"ships"\s*:\s*\[[\s\S]*\][\s\S]*\}/g,
+    ];
+
+    for (const pattern of jsonPatterns) {
+        const matches = content.match(pattern);
+        if (matches) {
+            for (const match of matches) {
+                try {
+                    const obj = JSON.parse(match);
+                    if (Array.isArray(obj.ships)) {
+                        return {
+                            ships: obj.ships.map(s => ({
+                                ship: s.ship ?? s.id ?? s.number,
+                                cells: (s.cells || s.positions || s.coords || []).map(c => String(c).trim().toUpperCase()),
+                            })),
+                            comment: obj.comment || '',
+                        };
+                    }
+                } catch {}
+            }
+        }
+    }
+
+    // Strategy 2: extract individual ship objects from text
+    const shipRegex = /"?(?:ship|id|number)"?\s*:\s*(\d)[\s\S]*?"?(?:cells|positions|coords|places)"?\s*:\s*\[([^\]]+)\]/gi;
+    const found = {};
+    let comment = '';
+    let m;
+    while ((m = shipRegex.exec(content)) !== null) {
+        const num = parseInt(m[1]);
+        const cellStrs = m[2].split(',').map(s => s.replace(/['"]/g, '').trim().toUpperCase());
+        if (num >= 1 && num <= 3) found[num] = cellStrs;
+    }
+    if (Object.keys(found).length === 3) {
+        // Try to find a comment
+        const commentMatch = content.match(/"comment"\s*:\s*"([^"]*)"/);
+        if (commentMatch) comment = commentMatch[1];
+        return {
+            ships: [1, 2, 3].map(n => ({ ship: n, cells: found[n] })),
+            comment,
+        };
+    }
+
+    // Strategy 3: freeform "Ship 1: A1, A2, A3" style
+    const freeform = /ship\s+(\d)\s*:\s*([A-E][1-5](?:\s*,\s*[A-E][1-5])*)/gi;
+    const found2 = {};
+    while ((m = freeform.exec(content)) !== null) {
+        const num = parseInt(m[1]);
+        const cells = m[2].split(',').map(s => s.trim().toUpperCase());
+        if (num >= 1 && num <= 3) found2[num] = cells;
+    }
+    if (Object.keys(found2).length === 3) {
+        return {
+            ships: [1, 2, 3].map(n => ({ ship: n, cells: found2[n] })),
+            comment: '',
+        };
+    }
+
+    return null;
+}
+
+// --- Validate placement: check sizes, bounds, adjacency, no overlap ---
+function validatePlacement(ships) {
+    if (!Array.isArray(ships) || ships.length !== 3) return null;
+
+    const sorted = [...ships].sort((a, b) => (a.ship || 0) - (b.ship || 0));
+    const board = emptyGrid();
+    const result = [];
+
+    for (let i = 0; i < 3; i++) {
+        const s = sorted[i];
+        const expectedNum = i + 1;
+        const expectedLen = SHIP_SIZES[i];
+
+        // Check ship number
+        if (parseInt(s.ship) !== expectedNum) return null;
+
+        // Check cell count
+        if (!Array.isArray(s.cells) || s.cells.length !== expectedLen) return null;
+
+        // Convert to indices
+        const indices = s.cells.map(c => coordToIndex(c));
+        if (indices.some(idx => idx < 0)) return null;
+
+        // Check no overlap
+        if (indices.some(idx => board[idx] !== null)) return null;
+
+        // Check adjacency (straight line, no gaps)
+        const rows = indices.map(idx => Math.floor(idx / GRID_SIZE));
+        const cols = indices.map(idx => idx % GRID_SIZE);
+
+        const sameRow = rows.every(r => r === rows[0]);
+        const sameCol = cols.every(c => c === cols[0]);
+
+        if (!sameRow && !sameCol) return null;
+
+        if (sameRow) {
+            const sortedCols = [...cols].sort((a, b) => a - b);
+            for (let k = 1; k < sortedCols.length; k++) {
+                if (sortedCols[k] - sortedCols[k - 1] !== 1) return null;
+            }
+        } else {
+            const sortedRows = [...rows].sort((a, b) => a - b);
+            for (let k = 1; k < sortedRows.length; k++) {
+                if (sortedRows[k] - sortedRows[k - 1] !== 1) return null;
+            }
+        }
+
+        // Mark board and store
+        indices.forEach(idx => { board[idx] = String(expectedNum); });
+        result.push(indices);
+    }
+
+    return result;
+}
+
+// --- Apply validated placement to player state ---
+function applyPlacement(player, validatedShips) {
+    const board = emptyGrid();
+    validatedShips.forEach((cells, si) => {
+        const label = String(si + 1);
+        cells.forEach(i => { board[i] = label; });
+    });
+    players[player].ownBoard = board;
+    players[player].ships = validatedShips;
+}
+
+// --- Call LLM for placement ---
+async function callLLMPlacement(player) {
+    const model = player === 'a' ? config.modelA : config.modelB;
+    const systemPrompt = player === 'a' ? config.promptA : config.promptB;
+    const endpoint = player === 'a' ? config.endpointA : config.endpointB;
+    const apiKey = player === 'a' ? config.apiKeyA : config.apiKeyB;
+
+    const userPrompt = buildPlacementPrompt(player);
+
+    const messages = [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+    ];
+
+    const inputTokens = Math.ceil((systemPrompt.length + userPrompt.length) / 4);
+    totalTokensBurned += inputTokens;
+    updateTokenCounter(totalTokensBurned);
+
+    try {
+        const content = await llmChat(endpoint, apiKey, model, messages, openRouterOptsFromConfig(config, player));
+        const outputTokens = Math.ceil(content.length / 4);
+        totalTokensBurned += outputTokens;
+        updateTokenCounter(totalTokensBurned);
+
+        const parsed = parsePlacementResponse(content);
+        if (!parsed) return { ships: null, comment: '', raw: content };
+
+        const validated = validatePlacement(parsed.ships);
+        if (!validated) return { ships: null, comment: parsed.comment || '', raw: content };
+
+        return { ships: validated, comment: parsed.comment || '', raw: content };
+    } catch (error) {
+        llmStatus[player] = 'error';
+        updateStatusDots(llmStatus.a, llmStatus.b);
+        addChatMessage('error', `Player ${player.toUpperCase()} placement API error: ${error}`);
+        return { ships: null, comment: '', error: true };
+    }
+}
+
+// --- Play one placement turn for a single player ---
+async function playPlacementForPlayer(player) {
+    const label = player === 'a' ? 'A' : 'B';
+    const model = player === 'a' ? config.modelA : config.modelB;
+
+    // Already placed this match → skip (prevents duplicate placement on resume/double-start).
+    if (placedShips[player]) return true;
+
+    const gen = placementGen; // snapshot — a stale chain must never apply
+
+    llmStatus[player] = 'thinking';
+    updateStatusDots(llmStatus.a, llmStatus.b);
+
+    const status = document.getElementById('bs-match-status');
+    if (status) status.textContent = `⚙ PLACING — Player ${label}`;
+
+    addChatMessage('system', `⚙ Player ${label} (${model}) is placing ships...`);
+
+    for (let attempt = 1; attempt <= config.maxRetries; attempt++) {
+        if (!isRunning || isPaused || matchOver) return false;
+        if (gen !== placementGen) return false; // a newer placement run took over
+
+        const result = await callLLMPlacement(player);
+
+        if (!isRunning || isPaused || matchOver) return false;
+        if (gen !== placementGen) return false; // stale — another run owns the board now
+
+        if (result.ships) {
+            // Success
+            applyPlacement(player, result.ships);
+            placedShips[player] = true;
+            renderBoards();
+            const commentText = result.comment ? ` — "${result.comment}"` : '';
+            addChatMessage('system', `✅ Player ${label} deployed their fleet!${commentText}`);
+            llmStatus[player] = 'ready';
+            updateStatusDots(llmStatus.a, llmStatus.b);
+            return true;
+        }
+
+        // Failed — retry
+        if (!result.error) {
+            addChatMessage('error', `Player ${label} returned invalid placement (attempt ${attempt}/${config.maxRetries}) — retrying...`);
+        }
+    }
+
+    if (gen !== placementGen) return false; // stale — another run owns placement now
+
+    // All retries exhausted — fall back to random
+    addChatMessage('system', `⚠ Player ${label}'s LLM failed to place ships after ${config.maxRetries} attempts — using random placement.`);
+    const fallback = placeShipsRandom();
+    players[player].ownBoard = fallback.board;
+    players[player].ships = fallback.ships;
+    placedShips[player] = true;
+    renderBoards();
+    llmStatus[player] = 'ready';
+    updateStatusDots(llmStatus.a, llmStatus.b);
+    return true;
+}
+
+// --- Orchestrate full placement phase ---
+async function playPlacementTurn() {
+    if (!isRunning || isPaused || matchOver) return;
+    // Any (re)entry supersedes older placement chains (double-click Start, Resume mid-placement).
+    placementGen++;
+    const gen = placementGen;     // snapshot — the transition tail must not run if superseded
+
+    // Player A places first
+    const aOk = await playPlacementForPlayer('a');
+    if (!aOk || !isRunning || isPaused || matchOver || gen !== placementGen) return;
+
+    // Brief pause between placements
+    await new Promise(r => setTimeout(r, config.tickRate));
+    if (gen !== placementGen || !isRunning || isPaused || matchOver) return;
+
+    // Player B places
+    const bOk = await playPlacementForPlayer('b');
+    if (!bOk || !isRunning || isPaused || matchOver || gen !== placementGen) return;
+
+    // Both placed — transition to shooting phase
+    gamePhase = 'shooting';
+    const status = document.getElementById('bs-match-status');
+    if (status) status.textContent = '⚓';
+    addChatMessage('system', '🚢 Both fleets deployed! Battle mode — 💥');
+
+    await new Promise(r => setTimeout(r, config.tickRate));
+    if (gen !== placementGen || !isRunning || isPaused || matchOver) return;
+
+    // Start shooting
+    playTurn();
 }
 
 // --- Apply a shot ---
@@ -423,12 +737,23 @@ function renderBoards() {
     if (status && matchOver) status.textContent = '🏆 DONE';
 }
 
-// --- Play one turn ---
+// --- Schedule next shot turn (stale timers from reset/stop are ignored) ---
+function schedulePlayTurn(delay) {
+    const epoch = matchEpoch;
+    llmTimeoutId = setTimeout(() => {
+        if (epoch !== matchEpoch) return;
+        playTurn();
+    }, delay);
+}
+
+// --- Play one turn (shooting phase) ---
 async function playTurn() {
     if (!isRunning || isPaused || matchOver) return;
+    if (gamePhase !== 'shooting') return;
     if (turnInProgress) return;
     turnInProgress = true;
 
+    const epoch = matchEpoch;
     const player = currentTurn;
     const opponent = player === 'a' ? 'b' : 'a';
 
@@ -437,7 +762,7 @@ async function playTurn() {
 
     const result = await callLLM(player);
 
-    if (!isRunning || isPaused || matchOver) {
+    if (epoch !== matchEpoch || !isRunning || isPaused || matchOver) {
         turnInProgress = false;
         return;
     }
@@ -455,7 +780,7 @@ async function playTurn() {
                 updateStatusDots(llmStatus.a, llmStatus.b);
                 addChatMessage('error', `Player ${player.toUpperCase()} tried ${coord} but it's already shot (DEAD) — retrying (${errorCount[player]}/${config.maxRetries}).`);
                 if (isRunning && !isPaused && !matchOver) {
-                    llmTimeoutId = setTimeout(playTurn, config.tickRate * 1.5);
+                    schedulePlayTurn(config.tickRate * 1.5);
                 }
                 turnInProgress = false;
                 return;
@@ -466,7 +791,7 @@ async function playTurn() {
             currentTurn = opponent;
             errorCount[player] = 0;
             if (isRunning && !isPaused && !matchOver) {
-                llmTimeoutId = setTimeout(playTurn, config.tickRate);
+                schedulePlayTurn(config.tickRate);
             }
             turnInProgress = false;
             return;
@@ -484,7 +809,7 @@ async function playTurn() {
         updateStatusDots(llmStatus.a, llmStatus.b);
         addChatMessage('error', `Player ${player.toUpperCase()} returned an invalid shot — retrying (${errorCount[player]}/${config.maxRetries}).`);
         if (isRunning && !isPaused && !matchOver) {
-            llmTimeoutId = setTimeout(playTurn, config.tickRate * 1.5);
+            schedulePlayTurn(config.tickRate * 1.5);
         }
         turnInProgress = false;
         return;
@@ -496,7 +821,7 @@ async function playTurn() {
     currentTurn = opponent;
     errorCount[player] = 0;
     if (isRunning && !isPaused && !matchOver) {
-        llmTimeoutId = setTimeout(playTurn, config.tickRate);
+        schedulePlayTurn(config.tickRate);
     }
     turnInProgress = false;
 }
@@ -553,7 +878,7 @@ function finishShotTurn(player, opponent, shot, comment) {
     currentTurn = opponent;
     updateStatusDots(llmStatus.a, llmStatus.b);
     if (isRunning && !isPaused && !matchOver) {
-        llmTimeoutId = setTimeout(playTurn, config.tickRate);
+        schedulePlayTurn(config.tickRate);
     }
 }
 
@@ -582,16 +907,19 @@ export function startMatch() {
     if (!config.endpointA) { alert('Please enter an API endpoint for Player A.'); return; }
     if (!config.endpointB) { alert('Please enter an API endpoint for Player B.'); return; }
 
-    const pa = placeShipsRandom();
-    const pb = placeShipsRandom();
-    players.a = { ownBoard: pa.board, ships: pa.ships };
-    players.b = { ownBoard: pb.board, ships: pb.ships };
+    // Empty boards — placement phase will fill them
+    players.a = { ownBoard: emptyGrid(), ships: [] };
+    players.b = { ownBoard: emptyGrid(), ships: [] };
     tracking = { a: emptyGrid(), b: emptyGrid() };
     totalTokensBurned = 0;
     llmStatus = { a: 'ready', b: 'ready' };
     currentTurn = 'a';
     matchOver = false;
+    gamePhase = 'placement';
     lastShot = null;
+    placementGen++;                 // invalidate any stale placement/shoot chains
+    placedShips = { a: false, b: false };
+    matchEpoch++;
     resetErrorCount();
     clearHistory();
     setPlayerModels(config.modelA, config.modelB);
@@ -607,14 +935,14 @@ export function startMatch() {
     document.getElementById('chat-log').innerHTML = '';
     updateTokenCounter(0);
     updateStatusDots('ready', 'ready');
-    document.getElementById('bs-match-status').textContent = '⚓';
+    document.getElementById('bs-match-status').textContent = '⚙';
     renderBoards();
 
-    addChatMessage('system', `Battleship started! Player A (${config.modelA}) vs Player B (${config.modelB}). Ships placed. Sink 'em all! 🚢`);
+    addChatMessage('system', `Battleship started! Player A (${config.modelA}) vs Player B (${config.modelB}). Placing ships...`);
 
     isRunning = true;
     isPaused = false;
-    playTurn();
+    playPlacementTurn();
 }
 
 export function pauseMatch() {
@@ -626,30 +954,36 @@ export function pauseMatch() {
 export function resumeMatch() {
     isPaused = false;
     addChatMessage('system', '▶ Match resumed.');
-    if (isRunning && !matchOver) playTurn();
+    if (isRunning && !matchOver) {
+        if (gamePhase === 'placement') playPlacementTurn();
+        else playTurn();
+    }
 }
 
 export function resetMatch() {
-    const pa = placeShipsRandom();
-    const pb = placeShipsRandom();
-    players.a = { ownBoard: pa.board, ships: pa.ships };
-    players.b = { ownBoard: pb.board, ships: pb.ships };
+    // Empty boards — placement phase will refill them
+    players.a = { ownBoard: emptyGrid(), ships: [] };
+    players.b = { ownBoard: emptyGrid(), ships: [] };
     tracking = { a: emptyGrid(), b: emptyGrid() };
     currentTurn = 'a';
     matchOver = false;
+    gamePhase = 'placement';
     lastShot = null;
     totalTokensBurned = 0;
+    placementGen++;           // kill any in-flight placement/shoot chains from the old match
+    placedShips = { a: false, b: false };
+    matchEpoch++;
     resetErrorCount();
     clearHistory();
     renderBoards();
-    document.getElementById('bs-match-status').textContent = '⚓';
+    document.getElementById('bs-match-status').textContent = '⚙';
     updateTokenCounter(0);
-    addChatMessage('system', '↻ Match reset.');
+    addChatMessage('system', '↻ Match reset — placing ships...');
     if (!isRunning) {
         isRunning = true;
         isPaused = false;
-        playTurn();
     }
+    playPlacementTurn();
 }
 
 export function stopGame() {
