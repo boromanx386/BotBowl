@@ -60,7 +60,7 @@ function readConfigFromDOM() {
         promptB: document.getElementById('prompt-b').value.trim(),
         maxScore: parseInt(document.getElementById('max-score').value) || 5,
         tickRate: parseInt(document.getElementById('tick-rate').value) || 600,
-        ballSpeed: parseFloat(document.getElementById('ball-speed').value) || 4,
+        ballSpeed: Math.min(5, parseFloat(document.getElementById('ball-speed').value) || 3), // hard cap: 5 is max speed
         ...readOpenRouterRouting(),
     };
 }
@@ -582,6 +582,10 @@ export function startMatch() {
         return;
     }
 
+    // Kill any leaked interval/timeout from a previous match — orphaned game loops
+    // kept running forever and made the ball faster with every new match.
+    stopGame();
+
     gameState = createInitialState();
     currentMoves = { a: 'stay', b: 'stay' };
     paddleSeekY = { a: null, b: null };
@@ -628,6 +632,8 @@ export function pauseMatch() {
 export function resumeMatch() {
     isPaused = false;
     addChatMessage('system', '▶ Match resumed.');
+    // Clear any pending tick first so resume can't spawn a second parallel llmTick chain
+    if (llmTickId) { clearTimeout(llmTickId); llmTickId = null; }
     if (isRunning && !gameState.matchOver && !llmTickInFlight) {
         llmTick();
     }
@@ -645,9 +651,12 @@ export function resetMatch() {
     document.getElementById('score-b').textContent = '0';
     document.getElementById('match-status').textContent = 'VS';
     addChatMessage('system', '↻ Match reset.');
-    if (!isRunning) {
+    if (gameLoopId) { clearInterval(gameLoopId); gameLoopId = null; } // never leave an orphaned loop running
+    if (!isRunning || !gameLoopId) {
         isRunning = true;
         gameLoopId = setInterval(gameLoop, 1000 / 60);
+    }
+    if (!llmTickInFlight && !llmTickId) {
         llmTick();
     }
 }
