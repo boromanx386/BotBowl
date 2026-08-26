@@ -341,7 +341,7 @@ async function callLLM(player) {
     updateTokenCounter(totalTokensBurned);
 
     try {
-        const content = await llmChat(endpoint, apiKey, model, messages, openRouterOptsFromConfig(config, player));
+        const content = await llmChat(endpoint, apiKey, model, messages, { ...openRouterOptsFromConfig(config, player), timeoutMs: config.timeoutMs });
         const outputTokens = Math.ceil(content.length / 4);
         totalTokensBurned += outputTokens;
         updateTokenCounter(totalTokensBurned);
@@ -555,7 +555,7 @@ async function callLLMPlacement(player) {
     updateTokenCounter(totalTokensBurned);
 
     try {
-        const content = await llmChat(endpoint, apiKey, model, messages, openRouterOptsFromConfig(config, player));
+        const content = await llmChat(endpoint, apiKey, model, messages, { ...openRouterOptsFromConfig(config, player), timeoutMs: config.timeoutMs });
         const outputTokens = Math.ceil(content.length / 4);
         totalTokensBurned += outputTokens;
         updateTokenCounter(totalTokensBurned);

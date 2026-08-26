@@ -42,7 +42,13 @@ pub async fn llm_chat(
         }
     }
 
-    let client = reqwest::Client::new();
+    // Per-request timeout so a stalled endpoint can't hang the async task
+    // forever. Kept shorter than the frontend Promise.race timeout so the
+    // backend fails first and returns a clean error to propagate.
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(25))
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
     let mut req = client
         .post(&url)
         .header("Content-Type", "application/json")

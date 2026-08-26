@@ -176,7 +176,7 @@ Model shelves auto-update based on provider selection.
 - **Backend**: Rust + Tauri v2 + reqwest
 - **Frontend**: Vanilla JavaScript (ES modules) + HTML + CSS
 - **Build**: Tauri CLI + Cargo
-- **Storage**: Tauri Plugin Store (encrypted local JSON)
+- **Storage**: Tauri Plugin Store (local JSON on disk, not encrypted)
 - **No framework** — zero build step for frontend, instant hot-reload
 
 ## 📊 Why BotBowl?

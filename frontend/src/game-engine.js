@@ -61,6 +61,7 @@ function readConfigFromDOM() {
         maxScore: parseInt(document.getElementById('max-score').value) || 5,
         tickRate: parseInt(document.getElementById('tick-rate').value) || 600,
         ballSpeed: Math.min(5, parseFloat(document.getElementById('ball-speed').value) || 3), // hard cap: 5 is max speed
+        timeoutMs: 30000,
         ...readOpenRouterRouting(),
     };
 }
@@ -501,7 +502,7 @@ async function callLLM(player) {
     try {
         const endpoint = player === 'a' ? config.endpointA : config.endpointB;
         const apiKey = player === 'a' ? config.apiKeyA : config.apiKeyB;
-        const content = await llmChat(endpoint, apiKey, model, messages, openRouterOptsFromConfig(config, player));
+        const content = await llmChat(endpoint, apiKey, model, messages, { ...openRouterOptsFromConfig(config, player), timeoutMs: config.timeoutMs });
 
         // Estimate output tokens
         const outputTokens = Math.ceil(content.length / 4);

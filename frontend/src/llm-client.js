@@ -30,7 +30,12 @@ function getInvoke() {
 export async function llmChat(endpoint, apiKey, model, messages, opts = {}) {
     const invoke = getInvoke();
     const provider = (opts.openrouterProvider || '').trim();
-    return await invoke('llm_chat', {
+
+    // Per-request timeout (ms). Guards against a stalled API freezing the game.
+    // Defaults to 30000ms when not provided or not a finite number. Set to 0 to disable.
+    const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : 30000;
+
+    const invokePromise = invoke('llm_chat', {
         endpoint,
         apiKey,
         model,
@@ -38,6 +43,17 @@ export async function llmChat(endpoint, apiKey, model, messages, opts = {}) {
         openrouterProvider: provider || null,
         openrouterAllowFallbacks: provider ? (opts.openrouterAllowFallbacks ?? false) : null,
     });
+
+    // If the backend hangs past timeoutMs, reject so the caller's catch() runs
+    // instead of the game freezing forever on a dead/unresponsive API.
+    if (timeoutMs > 0) {
+        const timeout = new Promise((_, reject) => {
+            setTimeout(() => reject(new Error(`LLM request timed out after ${timeoutMs} ms`)), timeoutMs);
+        });
+        return await Promise.race([invokePromise, timeout]);
+    }
+
+    return await invokePromise;
 }
 
 /** OpenRouter provider slug + fallback flag from match config for one player. */

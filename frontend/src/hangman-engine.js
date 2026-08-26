@@ -166,7 +166,7 @@ async function callLLMWord(player) {
     updateTokenCounter(totalTokensBurned);
 
     try {
-        const content = await llmChat(endpoint, apiKey, model, messages, openRouterOptsFromConfig(config, player));
+        const content = await llmChat(endpoint, apiKey, model, messages, { ...openRouterOptsFromConfig(config, player), timeoutMs: config.timeoutMs });
         const outputTokens = Math.ceil(content.length / 4);
         totalTokensBurned += outputTokens;
         updateTokenCounter(totalTokensBurned);
@@ -194,7 +194,7 @@ async function callLLMLetter(player) {
     updateTokenCounter(totalTokensBurned);
 
     try {
-        const content = await llmChat(endpoint, apiKey, model, messages, openRouterOptsFromConfig(config, player));
+        const content = await llmChat(endpoint, apiKey, model, messages, { ...openRouterOptsFromConfig(config, player), timeoutMs: config.timeoutMs });
         const outputTokens = Math.ceil(content.length / 4);
         totalTokensBurned += outputTokens;
         updateTokenCounter(totalTokensBurned);
@@ -203,7 +203,7 @@ async function callLLMLetter(player) {
     } catch (error) {
         llmStatus[player] = 'error';
         updateStatusDots(llmStatus.a, llmStatus.b);
-        addChatMessage(player, `Player ${player.toUpperCase()} API error: ${error}`);
+        addChatMessage('error', `Player ${player.toUpperCase()} API error: ${error}`);
         return { letter: null, comment: '', error: true };
     }
 }
@@ -222,7 +222,7 @@ async function callLLMWordGuess(player) {
     updateTokenCounter(totalTokensBurned);
 
     try {
-        const content = await llmChat(endpoint, apiKey, model, messages, openRouterOptsFromConfig(config, player));
+        const content = await llmChat(endpoint, apiKey, model, messages, { ...openRouterOptsFromConfig(config, player), timeoutMs: config.timeoutMs });
         const outputTokens = Math.ceil(content.length / 4);
         totalTokensBurned += outputTokens;
         updateTokenCounter(totalTokensBurned);

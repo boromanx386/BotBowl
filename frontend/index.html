@@ -420,7 +420,7 @@
         import { startMatch as bsStart, pauseMatch as bsPause, resumeMatch as bsResume, resetMatch as bsReset, newMatch as bsNew, setPreset as bsSetPreset } from './src/battleship-engine.js';
         import { startMatch as c4Start, pauseMatch as c4Pause, resumeMatch as c4Resume, resetMatch as c4Reset, newMatch as c4New, setPreset as c4SetPreset } from './src/connect4-engine.js';
         import { startMatch as hmStart, pauseMatch as hmPause, resumeMatch as hmResume, resetMatch as hmReset, newMatch as hmNew, setPreset as hmSetPreset } from './src/hangman-engine.js';
-        import { saveConfig, loadConfig, loadMatchHistory, computeLeaderboard } from './src/llm-client.js';
+        import { saveConfig, loadConfig, loadMatchHistory } from './src/llm-client.js';
         import { initProviders, pinModelsFromSetup } from './src/providers.js';
         import { hideWinnerOverlay } from './src/chat.js';
 
@@ -585,7 +585,11 @@
         }
 
         function computeLeaderboardByGame(matches) {
-            // Group by game, then compute per-model stats within each game
+            // Group by game, then compute per-model stats within each game.
+            // Mirrors the correct logic in llm-client.js computeLeaderboard:
+            //  - token field is `tokensBurned` (not `tokens`)
+            //  - a match's tokens are split between the two models (not double-counted)
+            //  - mirror matches (same model both sides) count tokens once, skip W/L
             const byGame = {};
             for (const game of GAME_ORDER) {
                 byGame[game] = { games: [], models: new Map() };
@@ -595,8 +599,20 @@
                 if (!byGame[g]) byGame[g] = { games: [], models: new Map() };
                 byGame[g].games.push(m);
 
-                // Player A
                 const mA = m.modelA || 'Unknown A';
+                const mB = m.modelB || 'Unknown B';
+                const tokens = Number(m.tokensBurned) || 0;
+
+                // Mirror match: same model both sides — count tokens once, skip W/L
+                if (mA === mB) {
+                    if (!byGame[g].models.has(mA)) {
+                        byGame[g].models.set(mA, { model: mA, wins: 0, losses: 0, ties: 0, tokens: 0 });
+                    }
+                    byGame[g].models.get(mA).tokens += tokens;
+                    continue;
+                }
+
+                // Player A
                 if (!byGame[g].models.has(mA)) {
                     byGame[g].models.set(mA, { model: mA, wins: 0, losses: 0, ties: 0, tokens: 0 });
                 }
@@ -604,10 +620,9 @@
                 if (m.winner === 'a' || m.winner === 'A') sA.wins++;
                 else if (m.winner === 'b' || m.winner === 'B') sA.losses++;
                 else sA.ties++;
-                sA.tokens += m.tokens || 0;
+                sA.tokens += Math.round(tokens / 2);
 
                 // Player B
-                const mB = m.modelB || 'Unknown B';
                 if (!byGame[g].models.has(mB)) {
                     byGame[g].models.set(mB, { model: mB, wins: 0, losses: 0, ties: 0, tokens: 0 });
                 }
@@ -615,7 +630,7 @@
                 if (m.winner === 'a' || m.winner === 'A') sB.losses++;
                 else if (m.winner === 'b' || m.winner === 'B') sB.wins++;
                 else sB.ties++;
-                sB.tokens += m.tokens || 0;
+                sB.tokens += Math.round(tokens / 2);
             }
             // Sort models within each game by wins desc, then win rate desc
             for (const g of GAME_ORDER) {
@@ -716,7 +731,8 @@
             CONFIG_KEYS.forEach(async (key) => {
                 const el = document.getElementById(key);
                 if (el) {
-                    const val = el.type === 'checkbox' ? el.checked : el.value;
+                    // Checkbox → string so Rust `save_config` (String param) accepts it
+                    const val = el.type === 'checkbox' ? String(el.checked) : el.value;
                     try { await saveConfig(key, val); } catch (e) {}
                 }
             });
@@ -724,7 +740,7 @@
 
         const configInputs = document.querySelectorAll('#setup-panel input, #setup-panel textarea');
         configInputs.forEach(input => {
-            const val = () => input.type === 'checkbox' ? input.checked : input.value;
+            const val = () => input.type === 'checkbox' ? String(input.checked) : input.value;
             // Save on every keystroke — Tauri invoke is local, fast enough
             input.addEventListener('input', async () => {
                 try { await saveConfig(input.id, val()); } catch (e) {}
