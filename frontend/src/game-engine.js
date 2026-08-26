@@ -604,6 +604,7 @@ export function startMatch() {
     document.getElementById('ttt-game-container').style.display = 'none';
     document.getElementById('battleship-game-container').style.display = 'none';
     document.getElementById('connect4-game-container').style.display = 'none';
+    document.getElementById('hangman-game-container').style.display = 'none';
 
     const canvas = document.getElementById('pong-canvas');
     ctx = canvas.getContext('2d');
