@@ -53,6 +53,7 @@ const GAME_HEADER = {
     tictactoe: { icon: '⭕', label: 'Tic-Tac-Toe' },
     battleship: { icon: '⚓', label: 'Battleship' },
     connect4: { icon: '🔴', label: 'Connect 4' },
+    hangman: { icon: '✏️', label: 'Hangman' },
 };
 
 /**

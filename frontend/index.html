@@ -17,6 +17,7 @@
         <button class="game-tab" data-game="tictactoe">❌⭕ Tic-Tac-Toe</button>
         <button class="game-tab" data-game="battleship">🚢 Battleship</button>
         <button class="game-tab" data-game="connect4">🔴🟡 Connect 4</button>
+        <button class="game-tab" data-game="hangman">✏️ Hangman</button>
     </div>
 
     <!-- SETUP PANEL -->
@@ -140,6 +141,18 @@
             <div class="setup-group" style="flex-direction: row; align-items: center; gap: 8px; max-width: none;">
                 <input type="checkbox" id="bs-strategy-hints" checked>
                 <label for="bs-strategy-hints" style="margin: 0; cursor: pointer;">🧠 Strategy hints (alerts only — no recommended shot)</label>
+            </div>
+        </div>
+
+        <!-- HANGMAN-SPECIFIC OPTIONS -->
+        <div class="setup-row" id="hangman-options" style="display:none;">
+            <div class="setup-group" style="max-width: 120px;">
+                <label>Best Of</label>
+                <input type="number" id="hm-best-of" value="3" min="1" max="9" step="2">
+            </div>
+            <div class="setup-group" style="max-width: 120px;">
+                <label>Tick Rate (ms)</label>
+                <input type="number" id="hm-tick-rate" value="1200" min="500" max="5000" step="100">
             </div>
         </div>
 
@@ -312,6 +325,39 @@
             </div>
         </div>
 
+        <!-- HANGMAN GAME -->
+        <div id="hangman-game-container" class="game-container" style="display:none;">
+            <div class="scoreboard">
+                <div class="score-side score-side-a">
+                    <div class="player-model player-model-a" title=""></div>
+                    <div class="score-value score-a" id="hm-score-a">0</div>
+                </div>
+                <div class="score-center">
+                    <span class="score-vs">VS</span>
+                    <span class="match-status" id="hm-match-status">R1/3</span>
+                </div>
+                <div class="score-side score-side-b">
+                    <div class="player-model player-model-b" title=""></div>
+                    <div class="score-value score-b" id="hm-score-b">0</div>
+                </div>
+            </div>
+            <div id="hm-board">
+                <div id="hm-roles" class="hm-roles">✏️ A sets the word · 🎯 B guesses</div>
+                <div id="hm-word" class="hm-word">—</div>
+                <div class="hm-row">
+                    <div class="hm-stat"><span class="hm-stat-label">Found</span><span id="hm-guessed" class="hm-stat-value">—</span></div>
+                    <div class="hm-stat"><span class="hm-stat-label">Wrong</span><span id="hm-wrong" class="hm-stat-value">—</span></div>
+                    <div class="hm-stat"><span class="hm-stat-label">Attempts left</span><span id="hm-attempts" class="hm-stat-value">6</span></div>
+                </div>
+            </div>
+            <div id="game-controls">
+                <button class="game-btn hm-btn" id="hm-btn-pause">⏸ Pause</button>
+                <button class="game-btn hm-btn" id="hm-btn-resume">▶ Resume</button>
+                <button class="game-btn hm-btn" id="hm-btn-reset">↻ Reset</button>
+                <button class="game-btn hm-btn" id="hm-btn-new">⚙ New Setup</button>
+            </div>
+        </div>
+
         </div>
 
         <div id="chat-panel">
@@ -373,6 +419,7 @@
         import { startMatch as tttStart, pauseMatch as tttPause, resumeMatch as tttResume, resetMatch as tttReset, newMatch as tttNew, setPreset as tttSetPreset } from './src/tictactoe-engine.js';
         import { startMatch as bsStart, pauseMatch as bsPause, resumeMatch as bsResume, resetMatch as bsReset, newMatch as bsNew, setPreset as bsSetPreset } from './src/battleship-engine.js';
         import { startMatch as c4Start, pauseMatch as c4Pause, resumeMatch as c4Resume, resetMatch as c4Reset, newMatch as c4New, setPreset as c4SetPreset } from './src/connect4-engine.js';
+        import { startMatch as hmStart, pauseMatch as hmPause, resumeMatch as hmResume, resetMatch as hmReset, newMatch as hmNew, setPreset as hmSetPreset } from './src/hangman-engine.js';
         import { saveConfig, loadConfig, loadMatchHistory, computeLeaderboard } from './src/llm-client.js';
         import { initProviders, pinModelsFromSetup } from './src/providers.js';
         import { hideWinnerOverlay } from './src/chat.js';
@@ -381,18 +428,20 @@
         let currentGame = 'pong';
         let currentEngine = { start: pongStart, pause: pongPause, resume: pongResume, reset: pongReset, new: pongNew, setPreset: pongSetPreset };
 
-        const OPTION_IDS = ['pong-options', 'ttt-options', 'battleship-options', 'connect4-options'];
+        const OPTION_IDS = ['pong-options', 'ttt-options', 'battleship-options', 'connect4-options', 'hangman-options'];
         const ENGINES = {
             pong: { start: pongStart, pause: pongPause, resume: pongResume, reset: pongReset, new: pongNew, setPreset: pongSetPreset },
             tictactoe: { start: tttStart, pause: tttPause, resume: tttResume, reset: tttReset, new: tttNew, setPreset: tttSetPreset },
             battleship: { start: bsStart, pause: bsPause, resume: bsResume, reset: bsReset, new: bsNew, setPreset: bsSetPreset },
             connect4: { start: c4Start, pause: c4Pause, resume: c4Resume, reset: c4Reset, new: c4New, setPreset: c4SetPreset },
+            hangman: { start: hmStart, pause: hmPause, resume: hmResume, reset: hmReset, new: hmNew, setPreset: hmSetPreset },
         };
         const OPTIONS_FOR = {
             pong: 'pong-options',
             tictactoe: 'ttt-options',
             battleship: 'battleship-options',
             connect4: 'connect4-options',
+            hangman: 'hangman-options',
         };
 
         // --- Tab switching ---
@@ -459,6 +508,11 @@
         document.getElementById('c4-btn-resume').addEventListener('click', () => currentEngine.resume());
         document.getElementById('c4-btn-reset').addEventListener('click', () => currentEngine.reset());
         document.getElementById('c4-btn-new').addEventListener('click', () => currentEngine.new());
+        // Hangman buttons
+        document.getElementById('hm-btn-pause').addEventListener('click', () => currentEngine.pause());
+        document.getElementById('hm-btn-resume').addEventListener('click', () => currentEngine.resume());
+        document.getElementById('hm-btn-reset').addEventListener('click', () => currentEngine.reset());
+        document.getElementById('hm-btn-new').addEventListener('click', () => currentEngine.new());
 
         // --- Winner overlay dismiss ---
         document.getElementById('btn-overlay-dismiss').addEventListener('click', () => hideWinnerOverlay());
@@ -484,7 +538,7 @@
         });
 
         // --- Load saved config on startup (with retry for Tauri readiness) ---
-        const CONFIG_KEYS = ['endpoint-a', 'apikey-a', 'endpoint-b', 'apikey-b', 'model-a', 'model-b', 'max-score', 'tick-rate', 'ball-speed', 'ttt-best-of', 'ttt-tick-rate', 'bs-tick-rate', 'bs-strategy-hints', 'c4-best-of', 'c4-tick-rate', 'c4-strategy-hints', 'pong-prompt-a', 'pong-prompt-b', 'ttt-prompt-a', 'ttt-prompt-b', 'battleship-prompt-a', 'battleship-prompt-b', 'connect4-prompt-a', 'connect4-prompt-b'];
+        const CONFIG_KEYS = ['endpoint-a', 'apikey-a', 'endpoint-b', 'apikey-b', 'model-a', 'model-b', 'max-score', 'tick-rate', 'ball-speed', 'ttt-best-of', 'ttt-tick-rate', 'bs-tick-rate', 'bs-strategy-hints', 'c4-best-of', 'c4-tick-rate', 'c4-strategy-hints', 'hm-best-of', 'hm-tick-rate', 'pong-prompt-a', 'pong-prompt-b', 'ttt-prompt-a', 'ttt-prompt-b', 'battleship-prompt-a', 'battleship-prompt-b', 'connect4-prompt-a', 'connect4-prompt-b', 'hangman-prompt-a', 'hangman-prompt-b'];
 
         async function loadAllConfig() {
             for (const key of CONFIG_KEYS) {
@@ -520,9 +574,9 @@
         })();
 
         // --- Match history + leaderboard (per-game sections) ---
-        const GAME_LABELS = { pong: '🏓', tictactoe: '❌⭕', battleship: '🚢', connect4: '🔴🟡' };
-        const GAME_NAMES = { pong: '🏓 Pong', tictactoe: '❌⭕ TTT', battleship: '🚢 Battleship', connect4: '🔴🟡 Connect 4' };
-        const GAME_ORDER = ['pong', 'tictactoe', 'battleship', 'connect4'];
+        const GAME_LABELS = { pong: '🏓', tictactoe: '❌⭕', battleship: '🚢', connect4: '🔴🟡', hangman: '✏️' };
+        const GAME_NAMES = { pong: '🏓 Pong', tictactoe: '❌⭕ TTT', battleship: '🚢 Battleship', connect4: '🔴🟡 Connect 4', hangman: '✏️ Hangman' };
+        const GAME_ORDER = ['pong', 'tictactoe', 'battleship', 'connect4', 'hangman'];
 
         function formatTokens(n) {
             if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M';

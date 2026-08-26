@@ -490,3 +490,141 @@ export function parseBattleshipResponse(content, tracking) {
 
     return { coord: null, comment: '' };
 }
+
+/**
+ * Parses an LLM response for Hangman wordmaster — extracts the secret word.
+ * Validates it's 4-8 lowercase letters.
+ *
+ * @param {string} content - Raw LLM response
+ * @returns {{word: string|null, comment: string}}
+ */
+export function parseHangmanWordResponse(content) {
+    // Strategy 1: JSON
+    try {
+        const obj = JSON.parse(content);
+        if (obj.word) {
+            const w = String(obj.word).toLowerCase().replace(/[^a-z]/g, '');
+            if (w.length >= 4 && w.length <= 8) return { word: w, comment: obj.comment || '' };
+        }
+    } catch (e) { /* not pure JSON */ }
+
+    // Strategy 2: Extract JSON object
+    const jsonMatch = content.match(/\{[\s\S]*?\}/);
+    if (jsonMatch) {
+        try {
+            const obj = JSON.parse(jsonMatch[0]);
+            if (obj.word) {
+                const w = String(obj.word).toLowerCase().replace(/[^a-z]/g, '');
+                if (w.length >= 4 && w.length <= 8) return { word: w, comment: obj.comment || '' };
+            }
+        } catch (e) { /* extraction failed */ }
+    }
+
+    // Strategy 3: find a quoted word or standalone word token
+    const quoted = content.match(/"([a-zA-Z]{4,8})"/);
+    if (quoted) return { word: quoted[1].toLowerCase(), comment: content.substring(0, 100) };
+
+    // Strategy 4: any 4-8 letter lowercase word
+    const wordMatch = content.match(/\b([a-z]{4,8})\b/);
+    if (wordMatch) return { word: wordMatch[1], comment: content.substring(0, 100) };
+
+    return { word: null, comment: content.substring(0, 100) };
+}
+
+/**
+ * Parses an LLM response for Hangman's letter guess — extracts a single letter.
+ * Rejects letters already tried.
+ *
+ * @param {string} content - Raw LLM response
+ * @param {string[]} tried - Letters already guessed (found + wrong)
+ * @returns {{letter: string|null, comment: string}}
+ */
+export function parseHangmanLetterResponse(content, tried) {
+    const triedSet = new Set((tried || []).map(l => l.toLowerCase()));
+
+    const accept = (raw) => {
+        const m = String(raw).toLowerCase().match(/[a-z]/);
+        if (!m) return null;
+        const letter = m[0];
+        if (triedSet.has(letter)) return null;
+        return letter;
+    };
+
+    // Strategy 1: JSON
+    try {
+        const obj = JSON.parse(content);
+        if (obj.letter !== undefined && obj.letter !== null) {
+            const letter = accept(obj.letter);
+            if (letter) return { letter, comment: obj.comment || '' };
+        }
+    } catch (e) { /* not pure JSON */ }
+
+    // Strategy 2: JSON object from text
+    const jsonMatch = content.match(/\{[\s\S]*?\}/);
+    if (jsonMatch) {
+        try {
+            const obj = JSON.parse(jsonMatch[0]);
+            if (obj.letter !== undefined && obj.letter !== null) {
+                const letter = accept(obj.letter);
+                if (letter) return { letter, comment: obj.comment || '' };
+            }
+        } catch (e) { /* extraction failed */ }
+    }
+
+    // Strategy 3: keyword "letter": x or "guess": x
+    const kwMatch = content.match(/(?:letter|guess|char)["\s:=#-]*([a-zA-Z])/i);
+    if (kwMatch) {
+        const letter = accept(kwMatch[1]);
+        if (letter) return { letter, comment: content.substring(0, 100) };
+    }
+
+    // Strategy 4: first single letter token not tried
+    const allLetters = content.match(/\b([a-zA-Z])\b/g);
+    if (allLetters) {
+        for (const l of allLetters) {
+            const letter = accept(l);
+            if (letter) return { letter, comment: content.substring(0, 100) };
+        }
+    }
+
+    return { letter: null, comment: content.substring(0, 100) };
+}
+
+/**
+ * Parses an LLM response for Hangman's whole-word guess — extracts the word.
+ *
+ * @param {string} content - Raw LLM response
+ * @returns {{word: string|null, comment: string}}
+ */
+export function parseHangmanWordGuessResponse(content) {
+    // Strategy 1: JSON
+    try {
+        const obj = JSON.parse(content);
+        if (obj.guess || obj.word) {
+            const w = String(obj.guess || obj.word).toLowerCase().replace(/[^a-z]/g, '');
+            if (w.length >= 2) return { word: w, comment: obj.comment || '' };
+        }
+    } catch (e) { /* not pure JSON */ }
+
+    // Strategy 2: JSON object from text
+    const jsonMatch = content.match(/\{[\s\S]*?\}/);
+    if (jsonMatch) {
+        try {
+            const obj = JSON.parse(jsonMatch[0]);
+            if (obj.guess || obj.word) {
+                const w = String(obj.guess || obj.word).toLowerCase().replace(/[^a-z]/g, '');
+                if (w.length >= 2) return { word: w, comment: obj.comment || '' };
+            }
+        } catch (e) { /* extraction failed */ }
+    }
+
+    // Strategy 3: quoted word
+    const quoted = content.match(/"([a-zA-Z]{2,})"/);
+    if (quoted) return { word: quoted[1].toLowerCase(), comment: content.substring(0, 100) };
+
+    // Strategy 4: standalone lowercase word
+    const wordMatch = content.match(/\b([a-z]{2,})\b/);
+    if (wordMatch) return { word: wordMatch[1], comment: content.substring(0, 100) };
+
+    return { word: null, comment: content.substring(0, 100) };
+}
