@@ -32,8 +32,8 @@ export async function llmChat(endpoint, apiKey, model, messages, opts = {}) {
     const provider = (opts.openrouterProvider || '').trim();
 
     // Per-request timeout (ms). Guards against a stalled API freezing the game.
-    // Defaults to 30000ms when not provided or not a finite number. Set to 0 to disable.
-    const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : 30000;
+    // Defaults to 60000ms when not provided or not a finite number. Set to 0 to disable.
+    const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : 60000;
 
     const invokePromise = invoke('llm_chat', {
         endpoint,

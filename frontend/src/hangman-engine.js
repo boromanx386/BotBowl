@@ -328,6 +328,7 @@ function startNextRound() {
         revealed = [];
         wrong = [];
         attemptsLeft = 6;
+        resetErrorCount();
         roundPhase = 'word';
         renderBoard();
         addChatMessage('system', `🎮 Round ${roundNumber} begins! ${wordmaster.toUpperCase()} is WORDMASTER, ${guesser.toUpperCase()} is GUESSER.`);

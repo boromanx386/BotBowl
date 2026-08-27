@@ -46,7 +46,7 @@ pub async fn llm_chat(
     // forever. Kept shorter than the frontend Promise.race timeout so the
     // backend fails first and returns a clean error to propagate.
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(25))
+        .timeout(std::time::Duration::from_secs(45))
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
     let mut req = client
