@@ -22,14 +22,17 @@ function getInvoke() {
  * @param {string} apiKey - API key (sent as Bearer token by Rust)
  * @param {string} model - Model name
  * @param {Array} messages - Array of {role, content} message objects
- * @param {object} [opts] - Optional OpenRouter routing
+ * @param {object} [opts] - Optional routing options
  * @param {string} [opts.openrouterProvider] - Comma-separated provider slugs for OpenRouter `provider.order`
  * @param {boolean} [opts.openrouterAllowFallbacks] - OpenRouter `provider.allow_fallbacks`
+ * @param {string} [opts.sessionId] - Stable per-conversation id, sent as
+ *   `x-opencode-session` to OpenCode Go (see openCodeSessionId below)
  * @returns {Promise<string>} The response content string
  */
 export async function llmChat(endpoint, apiKey, model, messages, opts = {}) {
     const invoke = getInvoke();
     const provider = (opts.openrouterProvider || '').trim();
+    const sessionId = String(opts.sessionId || '').trim();
 
     // Per-request timeout (ms). Guards against a stalled API freezing the game.
     // Defaults to 60000ms when not provided or not a finite number. Set to 0 to disable.
@@ -42,6 +45,9 @@ export async function llmChat(endpoint, apiKey, model, messages, opts = {}) {
         messages,
         openrouterProvider: provider || null,
         openrouterAllowFallbacks: provider ? (opts.openrouterAllowFallbacks ?? false) : null,
+        // Tauri maps this to the Rust `session_id` arg. Rust only attaches the
+        // header for OpenCode Go endpoints, so other providers are unaffected.
+        sessionId: sessionId || null,
     });
 
     // If the backend hangs past timeoutMs, reject so the caller's catch() runs
@@ -56,12 +62,51 @@ export async function llmChat(endpoint, apiKey, model, messages, opts = {}) {
     return await invokePromise;
 }
 
-/** OpenRouter provider slug + fallback flag from match config for one player. */
+// ======================================================================
+// OpenCode Go session affinity
+// ======================================================================
+// OpenCode Go needs a stable session id per conversation in the
+// `x-opencode-session` header. It uses it for routing and prompt caching, and
+// rejects requests without it ("Request is missing x-opencode-session and
+// cannot be routed efficiently"). https://opencode.ai/docs/go/#where-can-i-use-it
+//
+// One id is minted per app run, suffixed with the player + model, so each
+// player's conversation with a given model keeps the same id for the whole
+// match (prompt-cache hits) while Player A and Player B stay separate.
+let appSessionId = null;
+
+function getAppSessionId() {
+    if (appSessionId) return appSessionId;
+    const rng = globalThis.crypto;
+    const token = rng && typeof rng.randomUUID === 'function'
+        ? rng.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    appSessionId = `botbowl-${token}`;
+    return appSessionId;
+}
+
+/**
+ * Stable per-conversation session id for Player A/B.
+ * @param {'a'|'b'} player
+ * @param {object} config - Match config (uses modelA/modelB)
+ * @returns {string}
+ */
+export function openCodeSessionId(player, config = {}) {
+    const suffix = player === 'a' ? 'A' : 'B';
+    const model = String(config[`model${suffix}`] || 'model')
+        .replace(/[^A-Za-z0-9._-]/g, '-')
+        .slice(0, 48);
+    return `${getAppSessionId()}-${player}-${model}`;
+}
+
+/** Per-player call options from match config: OpenRouter routing + OpenCode session. */
 export function openRouterOptsFromConfig(config, player) {
     const suffix = player === 'a' ? 'A' : 'B';
     return {
         openrouterProvider: config[`openrouterProvider${suffix}`] || '',
         openrouterAllowFallbacks: config[`openrouterAllowFallbacks${suffix}`] ?? false,
+        // Ignored by non-OpenCode endpoints (Rust only attaches it for opencode.ai).
+        sessionId: openCodeSessionId(player, config),
     };
 }
 
@@ -613,6 +658,19 @@ export function parseHangmanLetterResponse(content, tried) {
  * @returns {{word: string|null, comment: string}}
  */
 export function parseHangmanWordGuessResponse(content) {
+    // Strategy 0: explicit "no guess" (model not confident) — {"guess": null} / "skip" / "pass"
+    const isSkip = (v) => v === null || v === false || v === '' || /^(null|none|skip|pass|no guess|not confident|n\/a)$/i.test(String(v).trim());
+    try {
+        const obj = JSON.parse(content);
+        const g = obj.guess !== undefined ? obj.guess : obj.word;
+        if (isSkip(g)) return { word: null, comment: obj.comment || '' };
+    } catch (e) { /* not pure JSON */ }
+
+    // If the model explicitly declines in prose, don't extract a word from it
+    if (/(not confident|not sure|skip|pass on|no guess|hold off)/i.test(content)) {
+        return { word: null, comment: content.substring(0, 100) };
+    }
+
     // Strategy 1: JSON
     try {
         const obj = JSON.parse(content);
@@ -627,6 +685,8 @@ export function parseHangmanWordGuessResponse(content) {
     if (jsonMatch) {
         try {
             const obj = JSON.parse(jsonMatch[0]);
+            const g = obj.guess !== undefined ? obj.guess : obj.word;
+            if (isSkip(g)) return { word: null, comment: obj.comment || '' };
             if (obj.guess || obj.word) {
                 const w = String(obj.guess || obj.word).toLowerCase().replace(/[^a-z]/g, '');
                 if (w.length >= 2) return { word: w, comment: obj.comment || '' };

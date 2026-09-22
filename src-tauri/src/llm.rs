@@ -1,5 +1,26 @@
 use serde_json::Value;
 
+/// How we identify ourselves to upstream providers. OpenCode Go asks clients not to
+/// masquerade as a generic SDK / HTTP-library name.
+const APP_USER_AGENT: &str = concat!("botbowl/", env!("CARGO_PKG_VERSION"));
+
+/// Fallback `x-opencode-session` value used when the frontend doesn't supply one.
+/// Deterministic hash of the model + system prompt, so it stays stable for the whole
+/// conversation instead of changing on every request.
+fn fallback_session_id(model: &str, messages: &[Value]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    model.hash(&mut hasher);
+    if let Some(system) = messages.first() {
+        system
+            .get("content")
+            .and_then(|c| c.as_str())
+            .unwrap_or("")
+            .hash(&mut hasher);
+    }
+    format!("botbowl-{:016x}", hasher.finish())
+}
+
 /// Tauri command: call an OpenAI-compatible chat completions endpoint.
 /// Rust does this server-side — no CORS, no proxy. The API key never touches the browser.
 #[tauri::command]
@@ -10,11 +31,22 @@ pub async fn llm_chat(
     messages: Vec<Value>,
     openrouter_provider: Option<String>,
     openrouter_allow_fallbacks: Option<bool>,
+    session_id: Option<String>,
 ) -> Result<String, String> {
     // Build the URL: {endpoint}/chat/completions
     // Strip trailing slash from endpoint to avoid double slash
     let base = endpoint.trim_end_matches('/');
     let url = format!("{}/chat/completions", base);
+
+    // Per-conversation session id for endpoints that need session affinity
+    // (see the x-opencode-session header block below). Computed here, before
+    // `model`/`messages` are moved into the request body.
+    let session = session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| fallback_session_id(&model, &messages));
 
     let mut body = serde_json::json!({
         "model": model,
@@ -57,6 +89,19 @@ pub async fn llm_chat(
     // Attach Authorization header if key is provided
     if !api_key.is_empty() {
         req = req.header("Authorization", format!("Bearer {}", api_key));
+    }
+
+    // OpenCode Go (https://opencode.ai/zen/go) requires a stable session id for each
+    // conversation in the `x-opencode-session` header — it uses it for routing and
+    // prompt-cache optimization, and rejects requests without it
+    // ("Request is missing x-opencode-session and cannot be routed efficiently").
+    // Its docs also ask clients to identify themselves with their own user agent
+    // rather than a generic SDK / HTTP-library name.
+    // https://opencode.ai/docs/go/#where-can-i-use-it
+    if base.contains("opencode.ai") {
+        req = req
+            .header("x-opencode-session", session.as_str())
+            .header("User-Agent", APP_USER_AGENT);
     }
 
     let response = req
