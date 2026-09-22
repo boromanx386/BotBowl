@@ -1261,6 +1261,12 @@ h1 {
     word-break: break-all;
 }
 
+.hm-word.hm-word-reveal {
+    color: #ff4d4d;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+}
+
 .hm-row {
     display: flex;
     gap: 12px;

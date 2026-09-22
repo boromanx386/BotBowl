@@ -61,7 +61,7 @@ function readConfigFromDOM() {
         maxScore: parseInt(document.getElementById('max-score').value) || 5,
         tickRate: parseInt(document.getElementById('tick-rate').value) || 600,
         ballSpeed: Math.min(5, parseFloat(document.getElementById('ball-speed').value) || 3), // hard cap: 5 is max speed
-        timeoutMs: 30000,
+        timeoutMs: 60000,
         ...readOpenRouterRouting(),
     };
 }

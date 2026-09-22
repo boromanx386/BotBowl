@@ -70,7 +70,7 @@ function readConfigFromDOM() {
         bestOf: parseInt(document.getElementById('ttt-best-of')?.value) || 3,
         tickRate: parseInt(document.getElementById('ttt-tick-rate')?.value) || 1000,
         maxRetries: 3,
-        timeoutMs: 30000,
+        timeoutMs: 60000,
         ...readOpenRouterRouting(),
     };
 }

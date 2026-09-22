@@ -7,9 +7,10 @@
 // Each round has asymmetric roles that alternate every round:
 //   WORDMASTER — picks a secret English word (4-8 letters)
 //   GUESSER    — tries to guess it, classic style:
-//                6 attempts. Each attempt = guess a LETTER, then guess
-//                the WHOLE WORD. If the word is guessed → guesser wins.
-//                If 6 attempts run out → wordmaster wins.
+//                10 attempts. Each attempt = guess a LETTER, then guess
+//                the WHOLE WORD (optional — only when confident). If the
+//                word is guessed → guesser wins. If 10 attempts run out
+//                → wordmaster wins.
 //
 // Roles swap each round for fairness (A wordmaster → B guesses, then
 // B wordmaster → A guesses, ...). First player to majority wins the series.
@@ -23,7 +24,7 @@ let secretWord = '';
 let wordMask = [];        // revealed letters (char) or null (hidden)
 let revealed = [];        // letters guessed and found
 let wrong = [];           // letters guessed and wrong
-let attemptsLeft = 6;     // classic 6 attempts
+let attemptsLeft = 10;    // generous 10 attempts
 let isRunning = false;
 let isPaused = false;
 let totalTokensBurned = 0;
@@ -72,10 +73,14 @@ function readConfigFromDOM() {
         modelB: document.getElementById('model-b').value.trim() || 'deepseek-v4-flash',
         promptA: document.getElementById('prompt-a').value.trim(),
         promptB: document.getElementById('prompt-b').value.trim(),
-        bestOf: parseInt(document.getElementById('hm-best-of')?.value) || 3,
+        bestOf: (() => {
+            let b = parseInt(document.getElementById('hm-best-of')?.value) || 2;
+            b = Math.min(6, Math.max(2, b));
+            return b % 2 === 0 ? b : b - 1; // hangman series are even (2, 4, 6) for fairness
+        })(),
         tickRate: parseInt(document.getElementById('hm-tick-rate')?.value) || 1200,
         maxRetries: 3,
-        timeoutMs: 30000,
+        timeoutMs: 60000,
         ...readOpenRouterRouting(),
     };
 }
@@ -94,6 +99,24 @@ function wordDisplay() {
     return wordMask.map(m => m || '_').join(' ');
 }
 
+// Censors the wordmaster's comment before it reaches the guesser, so the
+// secret word (or obvious synonyms) can't leak through trash talk.
+function censorComment(comment, word) {
+    if (!comment) return comment;
+    const w = (word || '').toLowerCase();
+    let out = comment;
+    if (w) {
+        // Replace the exact secret word (case-insensitive)
+        out = out.replace(new RegExp(`\\b${w}\\b`, 'gi'), '_____');
+        // Replace letter patterns like "5-letter word" / "starts with c"
+        const letters = w.split('');
+        for (const ch of letters) {
+            out = out.replace(new RegExp(`\\b${ch}(?:-|\\s)?letter\\b`, 'gi'), '_____-letter');
+        }
+    }
+    return out;
+}
+
 // --- Build prompts ---
 function buildWordPrompt(player) {
     const opp = opponentOf(player);
@@ -105,8 +128,9 @@ function buildWordPrompt(player) {
     return `CURRENT HANGMAN GAME — Round ${roundNumber} (Series: ${player.toUpperCase()} ${player === 'a' ? seriesScores.a : seriesScores.b} - ${opp.toUpperCase()} ${player === 'a' ? seriesScores.b : seriesScores.a})
 - You are Player ${player.toUpperCase()}. This round you are the WORDMASTER.
 - Pick a secret ENGLISH word, 4 to 8 letters long, a common noun (no proper nouns, no spaces, no hyphens).
-- The guesser will try to guess it letter by letter, then whole-word, over 6 attempts.
-- Pick a word that's fair but not trivial.${oppContext}
+- The guesser will try to guess it letter by letter, then whole-word, over 10 attempts.
+- Pick a word that's fair but not trivial.
+- IMPORTANT: your trash-talk comment must NEVER contain the secret word, any of its letters as hints, or obvious synonyms. Never spoil the word.${oppContext}
 
 Respond with ONLY valid JSON: {"word": "yoursecretword", "comment": "trash talk under 2 sentences"}`;
 }
@@ -116,10 +140,12 @@ function buildLetterPrompt(player) {
     const oppComments = getRecentComments(opp);
     let oppContext = '';
     if (oppComments.length > 0) {
-        oppContext = `\n\nYOUR OPPONENT (${opp.toUpperCase()}, the WORDMASTER) JUST SAID: "${oppComments[oppComments.length - 1]}"\nReact to their trash talk if you want.`;
+        // Censor the wordmaster's comment so the secret word can't leak
+        const censored = censorComment(oppComments[oppComments.length - 1], secretWord);
+        oppContext = `\n\nYOUR OPPONENT (${opp.toUpperCase()}, the WORDMASTER) JUST SAID: "${censored}"\nReact to their trash talk if you want.`;
     }
-    const attemptsUsed = 6 - attemptsLeft;
-    return `CURRENT HANGMAN GAME — Round ${roundNumber}, Attempt ${Math.min(attemptsUsed + 1, 6)}/6
+    const attemptsUsed = 10 - attemptsLeft;
+    return `CURRENT HANGMAN GAME — Round ${roundNumber}, Attempt ${Math.min(attemptsUsed + 1, 10)}/10
 - You are Player ${player.toUpperCase()}. This round you are the GUESSER.
 - Secret word has ${secretWord ? secretWord.length : '?'} letters: ${wordDisplay()}
 - Letters found: ${revealed.length ? revealed.join(', ') : 'none so far'}
@@ -127,6 +153,8 @@ function buildLetterPrompt(player) {
 - Attempts left: ${attemptsLeft}
 ${oppContext}
 Guess ONE letter (a-z) that you think is in the word. Do not guess a letter already tried.
+
+IMPORTANT: EVERY letter you guess — hit or miss — costs exactly one attempt. You have ${attemptsLeft} letter tries this round, no more. Spend them wisely.
 
 Return with ONLY ONE JSON: {"letter":"x", "comment":"trash talk under 2 sentences"}`;
 }
@@ -136,19 +164,23 @@ function buildWordGuessPrompt(player) {
     const oppComments = getRecentComments(opp);
     let oppContext = '';
     if (oppComments.length > 0) {
-        oppContext = `\n\nYOUR OPPONENT (${opp.toUpperCase()}, the WORDMASTER) JUST SAID: "${oppComments[oppComments.length - 1]}"\nReact to their trash talk if you want.`;
+        // Censor the wordmaster's comment so the secret word can't leak
+        const censored = censorComment(oppComments[oppComments.length - 1], secretWord);
+        oppContext = `\n\nYOUR OPPONENT (${opp.toUpperCase()}, the WORDMASTER) JUST SAID: "${censored}"\nReact to their trash talk if you want.`;
     }
-    const attemptsUsed = 6 - attemptsLeft;
-    return `CURRENT HANGMAN GAME — Round ${roundNumber}, Attempt ${Math.min(attemptsUsed, 6)}/6
+    const attemptsUsed = 10 - attemptsLeft;
+    return `CURRENT HANGMAN GAME — Round ${roundNumber}, Attempt ${Math.min(attemptsUsed, 10)}/10
 - You are Player ${player.toUpperCase()}. This round you are the GUESSER.
 - Secret word has ${secretWord.length} letters: ${wordDisplay()}
 - Letters found: ${revealed.length ? revealed.join(', ') : 'none'}
 - Wrong letters: ${wrong.length ? wrong.join(', ') : 'none'}
 - Attempts left: ${attemptsLeft}
 ${oppContext}
-Now guess the ENTIRE word (${secretWord.length} letters, all lowercase). If you are confident, you win the round.
+Now guess the ENTIRE word (${secretWord.length} letters, all lowercase) — ONLY if you are fairly confident. A wrong word guess is FREE (no attempt lost), but reveals nothing.
+- If you are confident: return {"guess":"thewholeword","comment":"trash talk under 2 sentences"}
+- If you are NOT confident yet: return {"guess":null,"comment":"trash talk under 2 sentences"} — you keep all your letter attempts.
 
-Return ONLY with ONE JSON: {"guess":"thewholeword","comment":"trash talk under 2 sentences"}`;
+Return ONLY ONE of those JSON shapes, nothing else.`;
 }
 
 // --- LLM calls ---
@@ -241,6 +273,13 @@ function renderBoard() {
     const wordEl = document.getElementById('hm-word');
     if (wordEl) wordEl.textContent = wordDisplay();
 
+    // Highlight the word in red when it's been revealed (guesser ran out of attempts)
+    const fullyRevealed = wordMask.length > 0 && wordMask.every((c) => c !== null);
+    if (wordEl) {
+        if (fullyRevealed && attemptsLeft <= 0) wordEl.classList.add('hm-word-reveal');
+        else wordEl.classList.remove('hm-word-reveal');
+    }
+
     const g = document.getElementById('hm-guessed');
     if (g) g.textContent = revealed.length ? revealed.join(', ') : '—';
 
@@ -267,7 +306,10 @@ function renderBoard() {
 
 // --- Series helpers ---
 function seriesIsComplete() {
-    const needed = Math.ceil(config.bestOf / 2);
+    // Even series (2,4,6): majority is half+1, so nobody clinches early and
+    // each player gets an equal number of wordmaster turns. A 1-1 / 2-2 score
+    // ends as a TIE once all rounds are played.
+    const needed = Math.floor(config.bestOf / 2) + 1;
     const played = seriesScores.a + seriesScores.b + seriesScores.draws;
     return seriesScores.a >= needed || seriesScores.b >= needed || played >= config.bestOf;
 }
@@ -307,6 +349,7 @@ function endSeries(winner) {
 
 function endRound(winner) {
     seriesScores[winner]++;
+    renderBoard(); // sync the scoreboard header immediately
     addChatMessage('system', `🏆 Round ${roundNumber} → Player ${winner.toUpperCase()} wins! Series: A ${seriesScores.a} - ${seriesScores.b} B`);
     if (seriesIsComplete()) {
         endSeries(seriesWinnerLabel());
@@ -327,7 +370,7 @@ function startNextRound() {
         wordMask = [];
         revealed = [];
         wrong = [];
-        attemptsLeft = 6;
+        attemptsLeft = 10;
         resetErrorCount();
         roundPhase = 'word';
         renderBoard();
@@ -355,7 +398,7 @@ async function playRoundPhase() {
             wordMask = Array(secretWord.length).fill(null);
             revealed = [];
             wrong = [];
-            attemptsLeft = 6;
+            attemptsLeft = 10;
             llmStatus[player] = 'ready';
             if (res.comment) {
                 addChatMessage(player, res.comment, `word: ${secretWord.length} letters`);
@@ -383,7 +426,7 @@ async function playRoundPhase() {
             wordMask = Array(secretWord.length).fill(null);
             revealed = [];
             wrong = [];
-            attemptsLeft = 6;
+            attemptsLeft = 10;
             errorCount[player] = 0;
             renderBoard();
             addChatMessage('system', `🔮 Fallback word picked (${secretWord.length} letters). ${guesser.toUpperCase()} guesses!`);
@@ -419,7 +462,25 @@ async function playRoundPhase() {
                 recordComment(player, res.comment);
             }
             renderBoard();
-            addChatMessage('system', `${playerName(player)} guessed '${letter}' — ${already ? 'already tried' : (found ? '✅ hit!' : '❌ miss.')}`);
+            // EVERY letter try costs exactly one attempt — hit or miss.
+            // 10 letter tries per round, no more, no matter what.
+            attemptsLeft--;
+            if (already) {
+                addChatMessage('system', `${playerName(player)} guessed '${letter}' — already tried (${attemptsLeft} attempts left)`);
+            } else if (found) {
+                addChatMessage('system', `${playerName(player)} guessed '${letter}' — ✅ hit! (${attemptsLeft} attempts left)`);
+            } else {
+                addChatMessage('system', `${playerName(player)} guessed '${letter}' — ❌ miss. (${attemptsLeft} attempts left)`);
+            }
+            if (attemptsLeft <= 0) {
+                // Reveal the secret word in the canvas before ending the round
+                for (let i = 0; i < secretWord.length; i++) wordMask[i] = secretWord[i];
+                renderBoard();
+                addChatMessage('system', `💀 ${playerName(player)} ran out of attempts. The word was '${secretWord}'.`);
+                endRound(wordmaster);
+                turnInProgress = false;
+                return;
+            }
             roundPhase = 'wordguess';
             scheduleNext();
             turnInProgress = false;
@@ -467,15 +528,9 @@ async function playRoundPhase() {
                 turnInProgress = false;
                 return;
             } else {
-                attemptsLeft--;
-                addChatMessage('system', `${playerName(player)} guessed '${guess}' — ❌ wrong.`);
-                if (attemptsLeft <= 0) {
-                    renderBoard();
-                    addChatMessage('system', `💀 ${playerName(player)} ran out of attempts. The word was '${secretWord}'.`);
-                    endRound(wordmaster);
-                    turnInProgress = false;
-                    return;
-                }
+                // Wrong word guess is FREE — letters are the only thing that
+                // costs attempts. No decrement, no death check.
+                addChatMessage('system', `${playerName(player)} guessed '${guess}' — ❌ wrong (free, no attempt lost).`);
                 renderBoard();
                 roundPhase = 'letter';
                 scheduleNext();
@@ -485,6 +540,19 @@ async function playRoundPhase() {
         } else {
             llmStatus[player] = 'ready';
             updateStatusDots(llmStatus.a, llmStatus.b);
+            if (!res.error && !res.word) {
+                // Model chose to pass (not confident yet) — no penalty, back to letters
+                if (res.comment) {
+                    addChatMessage(player, res.comment, 'pass');
+                    recordComment(player, res.comment);
+                }
+                addChatMessage('system', `${playerName(player)} isn't confident yet — keeps guessing letters.`);
+                renderBoard();
+                roundPhase = 'letter';
+                scheduleNext();
+                turnInProgress = false;
+                return;
+            }
             errorCount[player] = (errorCount[player] || 0) + 1;
             if (errorCount[player] < config.maxRetries) {
                 addChatMessage('error', `Player ${player.toUpperCase()} returned an invalid word guess — retrying (${errorCount[player]}/${config.maxRetries}).`);
@@ -494,14 +562,7 @@ async function playRoundPhase() {
             }
             addChatMessage('error', `Player ${player.toUpperCase()} keeps failing — skipping word guess.`);
             errorCount[player] = 0;
-            attemptsLeft--;
-            if (attemptsLeft <= 0) {
-                renderBoard();
-                addChatMessage('system', `💀 ${playerName(player)} ran out of attempts. The word was '${secretWord}'.`);
-                endRound(wordmaster);
-                turnInProgress = false;
-                return;
-            }
+            // Skip is FREE — letter attempts are the only currency.
             renderBoard();
             roundPhase = 'letter';
             scheduleNext();
@@ -531,7 +592,7 @@ export function startMatch() {
     wordMask = [];
     revealed = [];
     wrong = [];
-    attemptsLeft = 6;
+    attemptsLeft = 10;
     totalTokensBurned = 0;
     llmStatus = { a: 'ready', b: 'ready' };
     wordmaster = 'a';
@@ -543,7 +604,7 @@ export function startMatch() {
     resetErrorCount();
     clearHistory();
     setPlayerModels(config.modelA, config.modelB);
-    showMatchHeader('hangman', `best of ${config.bestOf} · round 1`);
+    showMatchHeader('hangman', `${config.bestOf} rounds · round 1`);
 
     document.getElementById('setup-panel').style.display = 'none';
     document.getElementById('arena').style.display = 'flex';
@@ -558,7 +619,8 @@ export function startMatch() {
     updateStatusDots('ready', 'ready');
     renderBoard();
 
-    addChatMessage('system', `Hangman series started! Best of ${config.bestOf}. ${config.modelA} vs ${config.modelB}. Roles swap each round. Let the token burning begin! 🔥`);
+    const evenNote = config.bestOf % 2 === 0 ? ' Even series — a tie is possible.' : '';
+    addChatMessage('system', `Hangman series started! ${config.bestOf} rounds. ${config.modelA} vs ${config.modelB}. Roles swap each round.${evenNote} Let the token burning begin! 🔥`);
 
     isRunning = true;
     isPaused = false;
@@ -582,7 +644,7 @@ export function resetMatch() {
     wordMask = [];
     revealed = [];
     wrong = [];
-    attemptsLeft = 6;
+    attemptsLeft = 10;
     wordmaster = 'a';
     guesser = 'b';
     roundPhase = 'word';

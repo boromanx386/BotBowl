@@ -896,7 +896,7 @@ function readConfigFromDOM() {
         tickRate: parseInt(document.getElementById('bs-tick-rate')?.value) || 1000,
         strategyHints: document.getElementById('bs-strategy-hints')?.checked ?? true,
         maxRetries: 3,
-        timeoutMs: 30000,
+        timeoutMs: 60000,
         ...readOpenRouterRouting(),
     };
 }

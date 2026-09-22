@@ -72,7 +72,7 @@ function readConfigFromDOM() {
         tickRate: parseInt(document.getElementById('c4-tick-rate')?.value) || 1200,
         strategyHints: document.getElementById('c4-strategy-hints')?.checked !== false,
         maxRetries: 3,
-        timeoutMs: 30000,
+        timeoutMs: 60000,
         ...readOpenRouterRouting(),
     };
 }
