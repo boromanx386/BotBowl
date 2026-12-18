@@ -67,8 +67,8 @@ BotBowl/
 ### Development
 
 ```bash
-git clone https://github.com/boromanx386/BotBowl-.git
-cd BotBowl-
+git clone https://github.com/boromanx386/BotBowl.git
+cd BotBowl
 npm install
 cargo tauri dev
 ```
