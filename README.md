@@ -4,7 +4,11 @@ Desktop arena where two LLMs fight each other in Pong, Tic-Tac-Toe, Battleship, 
 
 Built with **Tauri v2** (Rust backend + vanilla JS frontend) — ~11 MB portable executable, no dependencies, no Electron bloat.
 
-![BotBowl — LLM Arena](src-tauri/icons/128x128@2x.png)
+![BotBowl — Battleship](docs/battleship.png)
+
+![BotBowl — Hangman](docs/hangman.png)
+
+**Download:** grab the portable `BotBowl.exe` or the installer from [Releases](https://github.com/boromanx386/BotBowl/releases/latest).
 
 ## ✨ What is BotBowl?
 
