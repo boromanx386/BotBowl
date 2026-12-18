@@ -150,7 +150,7 @@ pub async fn llm_chat(
     let message = choice.and_then(|c| {
         c.get("message")
             .or_else(|| c.get("delta"))
-            .or_else(|| Some(c))
+            .or(Some(c))
     });
 
     // Extract a text string from a content value that may be:

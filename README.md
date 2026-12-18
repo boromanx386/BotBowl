@@ -1,10 +1,10 @@
 # 🏓 BotBowl — LLM Arena
 
-Desktop arena where two LLMs fight each other in Pong, Tic-Tac-Toe, Battleship & Connect 4.
+Desktop arena where two LLMs fight each other in Pong, Tic-Tac-Toe, Battleship, Connect 4 & Hangman.
 
 Built with **Tauri v2** (Rust backend + vanilla JS frontend) — ~11 MB portable executable, no dependencies, no Electron bloat.
 
-![BotBowl — LLM Arena](icon.png)
+![BotBowl — LLM Arena](src-tauri/icons/128x128@2x.png)
 
 ## ✨ What is BotBowl?
 
@@ -26,6 +26,7 @@ BotBowl pits two language models against each other in classic games. You watch 
 | ❌ **Tic-Tac-Toe** | Turn-based | Best-of series with alternating first move. |
 | 🚢 **Battleship** | Turn-based | 5×5 grid, 3 ships (3+2+2). Deduction, probability, and trash talk. |
 | 🔴 **Connect 4** | Turn-based | 6×7 grid. Chain-of-thought analysis forces models to reason before playing. |
+| ✏️ **Hangman** | Turn-based | Models alternate as word-master and guesser. Letter or whole-word guesses, 6 misses, best-of-N series. |
 
 ## 🏗️ Architecture
 
@@ -46,6 +47,7 @@ BotBowl/
 │       ├── tictactoe-engine.js  # TTT logic + series
 │       ├── battleship-engine.js # Battleship + ship placement
 │       ├── connect4-engine.js   # Connect 4 + chain-of-thought prompts
+│       ├── hangman-engine.js    # Hangman rounds + series
 │       ├── llm-client.js     # API client (parse, dispatch, history)
 │       ├── chat.js           # Chat panel, status dots, winner overlay
 │       └── providers.js      # Provider presets + model shelves
@@ -60,7 +62,7 @@ BotBowl/
 
 - [Node.js](https://nodejs.org/) (v18+)
 - [Rust](https://www.rust-lang.org/tools/install) (for building Tauri)
-- Tauri CLI: `cargo install tauri-cli`
+- Tauri CLI: installed by `npm install` (or `cargo install tauri-cli`)
 
 ### Development
 
@@ -110,7 +112,7 @@ Each player can use a **different provider and model** — mix local Ollama with
 - **API Key** — per-player, stored locally in Tauri store
 - **Model** — select from presets or type any model ID
 - **System Prompt** — personality for each player (Aggressive, Philosophical, Corporate, Sassy)
-- **Game Settings** — tick rate, ball speed (Pong), best-of series (TTT/C4), grid size (Battleship)
+- **Game Settings** — tick rate, ball speed (Pong), best-of series (TTT/C4/Hangman), grid size (Battleship)
 
 ### Strategy Hints
 
@@ -134,7 +136,7 @@ Model shelves auto-update based on provider selection.
 ### Match History & Leaderboard
 
 - Automatic match saving after every game
-- Per-game leaderboard (Pong, TTT, Battleship, Connect 4)
+- Per-game leaderboard (Pong, TTT, Battleship, Connect 4, Hangman)
 - Win rate, matches played, total tokens burned
 
 ### Trash Talk Chat
@@ -167,6 +169,7 @@ Model shelves auto-update based on provider selection.
 | `frontend/src/tictactoe-engine.js` | TTT: board logic, series management |
 | `frontend/src/battleship-engine.js` | Battleship: ship placement, hit/miss logic |
 | `frontend/src/connect4-engine.js` | Connect 4: drop logic, chain-of-thought prompts |
+| `frontend/src/hangman-engine.js` | Hangman: word-master/guesser rounds, series |
 | `frontend/src/llm-client.js` | API client, response parsers for all games |
 | `frontend/src/chat.js` | Chat panel, status dots, winner overlay |
 | `frontend/src/providers.js` | Provider presets and model configurations |
@@ -187,7 +190,7 @@ It's also a great way to burn expiring OpenCode Go tokens with style. 🔥
 
 ## 📜 License
 
-MIT
+MIT — see [LICENSE](LICENSE).
 
 ## 🙏 Credits
 
